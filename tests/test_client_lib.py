@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import os
+from unittest.mock import Mock
 
 import pytest
 from bk_unreal import _version
-from bk_unreal.core import client_lib, global_vars
+from bk_unreal.core import client_lib, global_vars, search
+from bk_unreal.core.prefs import Prefs
 
 
 @pytest.mark.parametrize(
@@ -123,6 +125,65 @@ def test_prefs_block_includes_unreal_software_name() -> None:
     prefs = client_lib._prefs_block()
     assert prefs["software"] == "Unreal"
     assert prefs["addon_module_name"] == "bk_unreal"
+
+
+def test_settings_report_updates_server_and_usage_without_echo(monkeypatch, tmp_path) -> None:
+    preferences = Prefs()
+    preferences._global_dir = str(tmp_path)
+    monkeypatch.setattr(client_lib._prefs_mod, "prefs", preferences)
+    monkeypatch.setattr(global_vars, "SERVER", "https://www.blendkit.com")
+    save = Mock(wraps=preferences.save)
+    monkeypatch.setattr(preferences, "save", save)
+    requests = []
+    monkeypatch.setattr(client_lib, "_http_request", lambda *args, **kwargs: requests.append((args, kwargs)))
+    task = {
+        "task_type": "settings",
+        "status": "finished",
+        "result": {"shared": {"server": " https://devel.example.test/ ", "usage_data_opt_out": True}},
+    }
+
+    client_lib._drain_report([task, task])
+
+    assert global_vars.SERVER == "https://devel.example.test"
+    assert search.build_search_url({}).startswith("https://devel.example.test/api/v1/search/")
+    assert preferences.send_usage_data is False
+    save.assert_called_once_with()
+    assert requests == []
+    reloaded = Prefs()
+    reloaded._global_dir = str(tmp_path)
+    assert reloaded.send_usage_data is False
+
+
+def test_settings_report_invalid_server_does_not_block_usage(monkeypatch, tmp_path, caplog) -> None:
+    preferences = Prefs()
+    preferences._global_dir = str(tmp_path)
+    monkeypatch.setattr(client_lib._prefs_mod, "prefs", preferences)
+    monkeypatch.setattr(global_vars, "SERVER", "https://www.blendkit.com")
+    client_lib._drain_report(
+        [
+            {
+                "task_type": "settings",
+                "status": "finished",
+                "result": {"shared": {"server": "https://example.test?bad=1", "usage_data_opt_out": True}},
+            }
+        ]
+    )
+    assert global_vars.SERVER == "https://www.blendkit.com"
+    assert preferences.send_usage_data is False
+    assert "invalid Client server" in caplog.text
+
+    client_lib._drain_report(
+        [
+            {
+                "task_type": "settings",
+                "status": "finished",
+                "result": {"shared": {"server": "https://example.test", "usage_data_opt_out": "false"}},
+            }
+        ]
+    )
+    assert global_vars.SERVER == "https://example.test"
+    assert preferences.send_usage_data is False
+    assert "non-boolean" in caplog.text
 
 
 @pytest.mark.parametrize(

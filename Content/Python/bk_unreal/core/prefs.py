@@ -10,8 +10,11 @@ global directory so behaviour matches the other ports.
 from __future__ import annotations
 
 import json
+import logging
 import os
 from typing import Any
+
+log = logging.getLogger(__name__)
 
 
 def _default_global_dir() -> str:
@@ -36,6 +39,7 @@ class Prefs:
         self.blender_exe: str = ""
         self.blender_version_cache: dict[str, str] = {}
         self.bookmarks: set[str] = set()
+        self._send_usage_data = True
         self._loaded = False
 
     # ── Global dir ───────────────────────────────────────────
@@ -73,6 +77,9 @@ class Prefs:
         self.ssl_verification = bool(data.get("ssl_verification", self.ssl_verification))
         self.resolution = str(data.get("resolution", self.resolution))
         self.blender_exe = str(data.get("blender_exe", self.blender_exe))
+        send_usage_data = data.get("send_usage_data")
+        if isinstance(send_usage_data, bool):
+            self._send_usage_data = send_usage_data
         cache = data.get("blender_version_cache")
         if isinstance(cache, dict):
             self.blender_version_cache = {str(k): str(v) for k, v in cache.items()}
@@ -92,6 +99,17 @@ class Prefs:
     def api_key(self, value: str) -> None:
         self._api_key = value or ""
 
+    @property
+    def send_usage_data(self) -> bool:
+        """Return the Client's shared usage-data preference."""
+        self._load()
+        return self._send_usage_data
+
+    @send_usage_data.setter
+    def send_usage_data(self, value: bool) -> None:
+        self._load()
+        self._send_usage_data = value
+
     def save(self) -> None:
         """Persist the mutable prefs to the global dir (best-effort)."""
         try:
@@ -103,6 +121,7 @@ class Prefs:
                         "ssl_verification": self.ssl_verification,
                         "resolution": self.resolution,
                         "blender_exe": self.blender_exe,
+                        "send_usage_data": self._send_usage_data,
                         "blender_version_cache": self.blender_version_cache,
                         "bookmarks": sorted(self.bookmarks),
                         "global_dir": self._global_dir,
@@ -110,7 +129,7 @@ class Prefs:
                     fh,
                 )
         except OSError:
-            pass
+            log.exception("Could not save preferences")
 
 
 prefs = Prefs()
