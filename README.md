@@ -52,6 +52,9 @@ It is built on:
   [Content/Python/bk_unreal/lib](Content/Python/bk_unreal/lib) (git-ignored,
   populated by `python dev.py vendor`).
 
+The shared Client controls the API server and usage-data opt-out. Unreal mirrors
+these settings from Client reports without writing them back.
+
 ## Repository layout
 
 ```

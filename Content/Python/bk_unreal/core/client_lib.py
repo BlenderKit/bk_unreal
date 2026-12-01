@@ -672,11 +672,46 @@ def clear_thumbnail_cache() -> None:
         _thumbnail_paths.clear()
 
 
+def _apply_settings_snapshot(snapshot: dict[str, Any]) -> None:
+    """Mirror shared Client settings without publishing them back."""
+    shared = snapshot.get("shared") or {}
+    if not isinstance(shared, dict):
+        log.warning("Ignoring malformed shared Client settings")
+        return
+    if "server" in shared:
+        server = shared["server"]
+        if not isinstance(server, str):
+            log.warning("Ignoring non-text server address from Client settings")
+        elif server.strip().rstrip("/") != global_vars.SERVER:
+            try:
+                global_vars.set_server(server)
+            except ValueError as exc:
+                log.warning("Ignoring invalid Client server setting: %s", exc)
+            else:
+                log.info("Adopting server from Client: %s", global_vars.SERVER)
+    if "usage_data_opt_out" in shared:
+        opt_out = shared["usage_data_opt_out"]
+        if not isinstance(opt_out, bool):
+            log.warning("Ignoring non-boolean usage-data setting from Client")
+        elif _prefs_mod.prefs.send_usage_data != (not opt_out):
+            _prefs_mod.prefs.send_usage_data = not opt_out
+            _prefs_mod.prefs.save()
+
+
 def _drain_report(report: list[dict[str, Any]]) -> None:
     with _callbacks_lock:
         callbacks = dict(_task_callbacks)
     for task in report:
         task_type = task.get("task_type", "")
+
+        if task_type == "settings":
+            if task.get("status") == "finished":
+                snapshot = task.get("result")
+                if isinstance(snapshot, dict):
+                    _apply_settings_snapshot(snapshot)
+                else:
+                    log.warning("Ignoring malformed Client settings snapshot")
+            continue
 
         if task_type == "thumbnail_download":
             if task.get("status") != "finished":
