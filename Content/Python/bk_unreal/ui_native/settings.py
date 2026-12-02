@@ -41,9 +41,12 @@ def _publish() -> None:
 def _refresh_account() -> None:
     logged_in = auth.is_logged_in()
     _state["logged_in"] = logged_in
-    _state["account_status"] = (
-        "Waiting for browser login..." if _state.get("login_pending") else "Logged in" if logged_in else "Not logged in"
-    )
+    if _state.get("login_pending"):
+        _state["account_status"] = "Waiting for browser login..."
+    elif logged_in:
+        _state["account_status"] = "Logged in"
+    else:
+        _state["account_status"] = auth.last_auth_error() or "Not logged in"
     _publish()
 
 
