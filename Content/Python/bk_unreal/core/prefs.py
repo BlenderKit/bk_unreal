@@ -34,6 +34,9 @@ class Prefs:
     def __init__(self) -> None:
         self._global_dir = _default_global_dir()
         self.ssl_verification: bool = True
+        self.proxy_which: str = "SYSTEM"
+        self.proxy_address: str = ""
+        self.trusted_ca_certs: str = ""
         self._api_key: str = os.environ.get("API_KEY", "")
         self.resolution: str = "ORIGINAL"
         self.blender_exe: str = ""
@@ -75,6 +78,9 @@ class Prefs:
             return
         self._api_key = self._api_key or data.get("api_key", "")
         self.ssl_verification = bool(data.get("ssl_verification", self.ssl_verification))
+        self.proxy_which = str(data.get("proxy_which", self.proxy_which) or "SYSTEM").upper()
+        self.proxy_address = str(data.get("proxy_address", self.proxy_address) or "")
+        self.trusted_ca_certs = str(data.get("trusted_ca_certs", self.trusted_ca_certs) or "")
         self.resolution = str(data.get("resolution", self.resolution))
         self.blender_exe = str(data.get("blender_exe", self.blender_exe))
         send_usage_data = data.get("send_usage_data")
@@ -119,6 +125,9 @@ class Prefs:
                     {
                         "api_key": self._api_key,
                         "ssl_verification": self.ssl_verification,
+                        "proxy_which": self.proxy_which,
+                        "proxy_address": self.proxy_address,
+                        "trusted_ca_certs": self.trusted_ca_certs,
                         "resolution": self.resolution,
                         "blender_exe": self.blender_exe,
                         "send_usage_data": self._send_usage_data,

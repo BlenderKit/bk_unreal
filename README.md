@@ -45,8 +45,10 @@ It is built on:
   a Sky Light. No Blender or USD conversion is needed. Unreal stores the
   environment as a long-lat `TextureCube` under `/Game/Blendkit/HDRIs`; the
   original remains a 360 image, not six cube-face images. This supplies ambient
-  lighting and reflections, not a visible sky backdrop, and leaves existing
-  lights unchanged. Save the level to retain the new Sky Light. Rebuild the
+  lighting and reflections, not a visible sky backdrop. Dropping another HDRI
+  swaps the image on the Blendkit Sky Light already in the level instead of
+  adding a second one; other lights are left unchanged. Save the level to
+  retain the Sky Light. Rebuild the
   native module after updating to obtain the HDR/EXR importer.
 - Vendored `requests` / `packaging` and their dependencies under
   [Content/Python/bk_unreal/lib](Content/Python/bk_unreal/lib) (git-ignored,
@@ -128,6 +130,44 @@ provide the native UI. **Blendkit ▸ Report a Bug / Request a Feature...** show
 the plugin/Unreal/OS versions and opens a prefilled GitHub issue
 (`.github/ISSUE_TEMPLATE/report-prefilled.yaml`); without the native module it
 opens the prefilled issue directly in the browser.
+
+### Account, level assets and usage
+
+These work like the Blender add-on and share its account:
+
+- **Login.** **Blendkit ▸ Account** has **Log In**, **Sign Up** (opens the
+  registration page, then continues to the same browser login) and **Log Out**.
+  If Blender is already logged in on this machine, its login is picked up
+  automatically from `~/blenderkit_data/config/preferences.json`. Logging out
+  in any Blendkit app logs this one out too.
+- **Bookmarks.** When logged in, the asset bar's bookmarks are your account's,
+  the same as in Blender and Maya; toggling one updates the account. Logged out,
+  bookmarks stay local, as before.
+- **Assets in the level.** Placed USD stage actors and HDRI Sky Lights are tagged
+  with the asset's ids, type and resolution (`blendkit`,
+  `blendkit_asset_base_id:…`, `blendkit_asset_id:…`, `blendkit_asset_type:…`,
+  `blendkit_resolution:…`). Placing an asset that is already in the level at the
+  same resolution reuses its converted USD file instead of downloading and
+  converting it again. Conversions made by an older exporter (no or an older
+  `<stem>.export.json` stamp) are converted again instead of reused.
+- **Change resolution.** Select a placed Blendkit actor and choose
+  **Blendkit ▸ Assets in the Level ▸ Change Resolution of Selected Asset**; the
+  file is downloaded at that resolution and the actor's root layer is switched to
+  it.
+- **Usage reports.** When a level is saved, the Blendkit assets it contains
+  (hidden actors excluded) are reported in the Blender format so creators are
+  credited. An unchanged level is reported at most once an hour. The shared
+  Client's usage-data opt-out turns this off.
+- **Errors.** A failed download or import names the step it failed in.
+- **Client.** The Client is started with the global directory, proxy, CA
+  certificates, SSL setting and `--software Unreal`. Polling slows down when
+  idle, and the plugin unsubscribes from the Client when the editor closes.
+  There is no native field for the proxy yet: set `proxy_which` (`SYSTEM`, `ENVIRONMENT`,
+  `NONE` or `CUSTOM`), `proxy_address` and `trusted_ca_certs` in
+  `bk_unreal_prefs.json` in the global directory.
+
+Categories, your own ratings, comments and "I didn't use this" feedback are not
+in the Unreal UI yet; they need native Slate work.
 
 > During dev, re-run logic without restarting the editor with Unreal's Python
 > console:

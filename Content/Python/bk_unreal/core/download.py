@@ -17,6 +17,7 @@ suite can cover the path-generation and stdout parsing logic without Unreal.
 from __future__ import annotations
 
 import contextlib
+import json
 import logging
 import os
 import re
@@ -77,6 +78,39 @@ def build_export_args(blend_path: str, output_dir: str, resolution: str) -> dict
         "export_mtlx": True,
         "normal_map_target": "unreal",
     }
+
+
+EXPORT_FORMAT_VERSION = 2
+"""Oldest bk_client ``export_usd`` layout accepted from the cache.
+
+The recipe writes ``<stem>.export.json`` next to each export. A cached export
+with no stamp or an older one predates fixes such as keeping every material
+of a rigged mesh, so it is deleted and exported again.
+"""
+
+
+def export_is_current(usd_path: str) -> bool:
+    """``True`` when the export stamp next to *usd_path* (.usd or .usda) is recent enough."""
+    stamp = os.path.splitext(usd_path)[0] + ".export.json"
+    try:
+        with open(stamp, encoding="utf-8") as fh:
+            version = json.load(fh).get("export_format_version", 0)
+    except (OSError, ValueError, AttributeError):
+        return False
+    return isinstance(version, int) and version >= EXPORT_FORMAT_VERSION
+
+
+def discard_stale_export(out_usd: str) -> bool:
+    """Delete a cached export made by an older recipe; ``True`` when one was removed."""
+    stem = os.path.splitext(out_usd)[0]
+    outputs = [out_usd, stem + ".usda"]
+    if not any(os.path.isfile(p) for p in outputs) or export_is_current(out_usd):
+        return False
+    for path in [*outputs, stem + ".export.json"]:
+        with contextlib.suppress(OSError):
+            os.remove(path)
+    log.info("Discarded USD exported by an older recipe: %s", out_usd)
+    return True
 
 
 def _stage_has_self_sublayer(usda_path: str) -> bool:
@@ -239,6 +273,8 @@ class DownloadController:
         drop_pivot_offset: tuple[float, float, float] = (0.0, 0.0, 0.0),
         progress_callback: Callable[[float, str], None] | None = None,
         finished_callback: Callable[[bool, str], None] | None = None,
+        resolution: str = "",
+        replace_actor: Any = None,
     ) -> None:
         self.asset_data = asset_data
         self.drop_location = drop_location
@@ -247,7 +283,11 @@ class DownloadController:
         self.drop_pivot_offset = drop_pivot_offset
         self.asset_id = str(asset_data.get("assetBaseId") or asset_data.get("id") or "")
         self.is_hdri = str(asset_data.get("assetType") or "").lower() in ("hdr", "hdri")
-        self.resolution = str(prefs.prefs.resolution)
+        # A resolution change of a placed asset passes its actor: the new file
+        # is swapped into it instead of spawning another actor.
+        self.resolution = str(resolution or prefs.prefs.resolution)
+        self.replace_actor = replace_actor
+        self.last_step = "Starting"
         self.model_dir = "" if self.is_hdri else model_cache_dir(asset_data, self.resolution)
         self.started = False
         self.finished = False
@@ -257,6 +297,8 @@ class DownloadController:
         self._finished_callback = finished_callback
 
     def _notify_progress(self, progress: float, status: str) -> None:
+        if status:
+            self.last_step = status
         if self._progress_callback is None:
             return
         try:
@@ -291,8 +333,12 @@ class DownloadController:
             else:
                 from . import usd_import as importer
 
-                self._download_model()
-                import_path = self._export_model()
+                import_path = self._existing_source()
+                if import_path:
+                    self._notify_progress(0.9, "Using the asset already in the level")
+                else:
+                    self._download_model()
+                    import_path = self._export_model()
             self._notify_progress(0.98, "Importing")
             self._import_on_editor_thread(import_path, importer)
             self._notify_progress(1.0, "Imported")
@@ -300,6 +346,8 @@ class DownloadController:
         except Exception as exc:  # pragma: no cover - guard for editor runtime
             self.error = str(exc)
             reason = failure_reason(self.error)
+            if self.last_step and self.last_step not in ("Starting", "Imported"):
+                reason = f"{reason} (while: {self.last_step})"
             self._notify_finished(False, "Failed")
             log.exception("Asset import pipeline failed: %s", exc)
             log.error("Asset import failed: %s", reason)
@@ -324,18 +372,29 @@ class DownloadController:
         failure: list[BaseException] = []
 
         def _import() -> None:
+            from . import scene_assets
+
             started.set()
             try:
                 if self.is_hdri:
-                    usd_import.import_hdri(usd_path, rotation_z=self.drop_rotation_z)
+                    existing = self.replace_actor or scene_assets.find_hdri_actor()
+                    extra = {"existing": existing} if existing is not None else {}
+                    actor = usd_import.import_hdri(usd_path, rotation_z=self.drop_rotation_z, **extra)
+                elif self.replace_actor is not None:
+                    actor = self.replace_actor
+                    if hasattr(actor, "set_root_layer"):
+                        actor.set_root_layer(usd_path)
+                    else:
+                        actor.set_editor_property("root_layer", usd_path)
                 else:
-                    usd_import.import_stage(
+                    actor = usd_import.import_stage(
                         usd_path,
                         location=self.drop_location,
                         normal=self.drop_normal,
                         rotation_z=self.drop_rotation_z,
                         pivot_offset=self.drop_pivot_offset,
                     )
+                scene_assets.tag_actor(actor, self.asset_data, self.resolution)
             except BaseException as exc:
                 failure.append(exc)
             finally:
@@ -350,6 +409,33 @@ class DownloadController:
         completed.wait()
         if failure:
             raise failure[0]
+
+    def _existing_source(self) -> str:
+        """Converted file of this version and resolution already placed in the level, or ''."""
+        from . import editor_thread, scene_assets
+
+        version_id = str(self.asset_data.get("id") or "")
+        if not version_id or self.replace_actor is not None:
+            return ""
+        found: list[str] = []
+        done = threading.Event()
+
+        def _look() -> None:
+            try:
+                found.append(scene_assets.existing_source(version_id, self.resolution))
+            except Exception as exc:
+                log.debug("Could not look for an existing import: %s", exc)
+            finally:
+                done.set()
+
+        try:
+            editor_thread.run_on_editor_thread(_look)
+        except RuntimeError:
+            return ""
+        done.wait(EDITOR_PICKUP_TIMEOUT)
+        source = found[0] if found else ""
+        # A stage placed before an export fix is converted again, not copied.
+        return source if source and export_is_current(source) else ""
 
     def _download_hdri(self) -> str:
         """Download the selected 360 image via the shared Go client, preserving its format."""
@@ -410,8 +496,7 @@ class DownloadController:
 
         from . import client_lib
 
-        resolution = str(prefs.prefs.resolution)
-        result = client_lib.get_download_url(self.asset_data, resolution)
+        result = client_lib.get_download_url(self.asset_data, self.resolution)
         url = result.get("download_url") or ""
         if not url:
             raise RuntimeError(f"No download URL returned for asset {self.asset_id}: {result!r}")
@@ -435,9 +520,10 @@ class DownloadController:
         if not blender_exe:
             raise RuntimeError("No Blender executable found for background export.")
 
-        args = build_export_args(blend_path, self.model_dir, prefs.prefs.resolution)
+        args = build_export_args(blend_path, self.model_dir, self.resolution)
         out_path = str(args["out_usd"])
         out_usda = os.path.splitext(out_path)[0] + ".usda"
+        discard_stale_export(out_path)
         if _stage_has_self_sublayer(out_usda):
             log.warning("Removing broken cached USD wrapper with self-sublayer: %s", out_usda)
             os.remove(out_usda)

@@ -78,6 +78,12 @@ SOFTWARE_NAME = "Unreal"
 
 OAUTH_CLIENT_ID = "IdFRwa3SGA8eMpzhRVFMg5Ts8sPK93xBjif93x0F"
 
+ACTIVE_POLL_SECONDS = 0.5
+IDLE_POLL_SECONDS = 2.0
+IDLE_AFTER_POLLS = 20
+"""The report poller slows to IDLE_POLL_SECONDS after this many empty polls."""
+PROXY_CHOICES = ("SYSTEM", "ENVIRONMENT", "NONE", "CUSTOM")
+
 POLL_CONNECT_TIMEOUT = 0.20
 POLL_READ_TIMEOUT = 0.50
 REQUEST_TIMEOUT = 5.0
@@ -374,6 +380,8 @@ def _http_request(
         data = json.dumps(body).encode("utf-8")
         headers["Content-Type"] = "application/json"
 
+    if method == "POST":
+        _activity.set()
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
         with urllib.request.urlopen(req, timeout=max(connect_timeout, read_timeout)) as resp:
@@ -391,6 +399,15 @@ def _http_request(
         if allow_non_json:
             return raw.decode("utf-8", errors="replace")
         raise RuntimeError(f"Non-JSON response from {url}: {raw[:500]!r}") from exc
+
+
+# Set by requests that produce report tasks so the poller polls at full speed.
+_activity = threading.Event()
+
+
+def poll_interval(idle_polls: int) -> float:
+    """Seconds to wait before the next ``/report`` poll after *idle_polls* empty polls."""
+    return IDLE_POLL_SECONDS if idle_polls >= IDLE_AFTER_POLLS else ACTIVE_POLL_SECONDS
 
 
 def _effective_api_key() -> str:
@@ -509,22 +526,37 @@ def _client_process_alive() -> bool:
     return proc is not None and proc.poll() is None
 
 
-def _spawn(port: str) -> subprocess.Popen:
-    binary = _ensure_client_binary_installed()
+def launch_arguments(binary: str, port: str, p: Any) -> list[str]:
+    """Return the Client command line, with the same options the Blender add-on passes.
 
-    creation_flags = 0
-    if sys.platform == "win32":
-        creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    Args:
+        binary: Path of the Client executable.
+        port: Port the Client listens on.
+        p: Preferences object (``prefs.prefs``).
 
-    p = _prefs_mod.prefs
-    ssl_context = "DISABLED" if not getattr(p, "ssl_verification", True) else ""
-
-    args = [
-        binary,
-        "--port",
-        port,
-        "--server",
-        global_vars.SERVER,
+    Returns:
+        The argument list for :class:`subprocess.Popen`.
+    """
+    proxy = str(getattr(p, "proxy_which", "") or "SYSTEM").upper()
+    if proxy not in PROXY_CHOICES:
+        proxy = "SYSTEM"
+    args = [binary, "--port", port, "--server", global_vars.SERVER]
+    try:
+        global_dir = p.global_dir_resolved()
+    except Exception:
+        global_dir = ""
+    if global_dir:
+        args += ["--global_dir", global_dir]
+    return [
+        *args,
+        "--proxy_which",
+        proxy,
+        "--proxy_address",
+        str(getattr(p, "proxy_address", "") or "") if proxy == "CUSTOM" else "",
+        "--trusted_ca_certs",
+        str(getattr(p, "trusted_ca_certs", "") or ""),
+        "--ssl_context",
+        "ENABLED" if getattr(p, "ssl_verification", True) else "DISABLED",
         "--software",
         SOFTWARE_NAME,
         "--version",
@@ -532,8 +564,16 @@ def _spawn(port: str) -> subprocess.Popen:
         "--pid",
         str(os.getpid()),
     ]
-    if ssl_context:
-        args += ["--ssl_context", ssl_context]
+
+
+def _spawn(port: str) -> subprocess.Popen:
+    binary = _ensure_client_binary_installed()
+
+    creation_flags = 0
+    if sys.platform == "win32":
+        creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+    args = launch_arguments(binary, port, _prefs_mod.prefs)
 
     log_file = open(_log_path(), "ab")  # noqa: SIM115
     log.info("Spawning Blendkit client on port %s: %s", port, binary)
@@ -698,11 +738,33 @@ def _apply_settings_snapshot(snapshot: dict[str, Any]) -> None:
             _prefs_mod.prefs.save()
 
 
+TaskListener = Callable[[dict[str, Any]], None]
+_task_listeners: dict[str, list[TaskListener]] = {}
+
+
+def add_task_listener(task_type: str, cb: TaskListener) -> None:
+    """Call *cb(task)* for every reported task of *task_type* (report-poll thread)."""
+    listeners = _task_listeners.setdefault(task_type, [])
+    if cb not in listeners:
+        listeners.append(cb)
+
+
+def remove_task_listener(task_type: str, cb: TaskListener) -> None:
+    listeners = _task_listeners.get(task_type) or []
+    if cb in listeners:
+        listeners.remove(cb)
+
+
 def _drain_report(report: list[dict[str, Any]]) -> None:
     with _callbacks_lock:
         callbacks = dict(_task_callbacks)
     for task in report:
         task_type = task.get("task_type", "")
+        for listener in list(_task_listeners.get(task_type, ())):
+            try:
+                listener(task)
+            except Exception as exc:
+                log.error("Task listener for %s failed: %s", task_type, exc)
 
         if task_type == "settings":
             if task.get("status") == "finished":
@@ -816,7 +878,9 @@ def _try_respawn() -> None:
 def _poll_loop() -> None:
     global _client_ready, _failed_reports
 
+    idle_polls = 0
     while not _poller_stop.is_set():
+        report = None
         try:
             report = _http_request(
                 "GET",
@@ -837,7 +901,11 @@ def _poll_loop() -> None:
             if _failed_reports >= _RESPAWN_AFTER_FAILURES:
                 _failed_reports = 0
                 _try_respawn()
-        _poller_stop.wait(0.5)
+        # Poll slower while idle; any request or reported task speeds it up.
+        busy = bool(report) or _activity.is_set()
+        _activity.clear()
+        idle_polls = 0 if busy else idle_polls + 1
+        _poller_stop.wait(poll_interval(idle_polls))
 
 
 def _start_poller() -> None:
@@ -1151,13 +1219,67 @@ def get_user_profile(api_key: str = "") -> None:
     _http_request("GET", f"{get_base_url()}/profiles/get_user_profile", body=body)
 
 
+def post(path: str, body: dict[str, Any] | None = None, api_key: str = "") -> None:
+    """Send a request whose result, if any, arrives later as a ``/report`` task.
+
+    Args:
+        path: Client endpoint, e.g. ``/ratings/send_rating``.
+        body: Fields added to the standard report data.
+        api_key: Access token; resolved from auth when empty.
+    """
+    payload = _minimal_report_data(api_key=api_key)
+    payload.update(body or {})
+    _http_request("POST", f"{get_base_url()}{path}", body=payload)
+    _start_poller()
+
+
+def send_rating(asset_id: str, rating_type: str, rating_value: float, api_key: str = "") -> None:
+    """Rate an asset version (``bookmarks`` 1/0 bookmarks it); ``ratings/send_rating`` task."""
+    post(
+        "/ratings/send_rating",
+        {"asset_id": asset_id, "rating_type": rating_type, "rating_value": float(rating_value)},
+        api_key,
+    )
+
+
+def get_bookmarks(api_key: str = "") -> None:
+    """Fetch the account's bookmarks (``ratings/get_bookmarks`` task with search results)."""
+    post("/ratings/get_bookmarks", {}, api_key)
+
+
+def report_usages(report: dict[str, Any], api_key: str = "") -> None:
+    """Forward a level usage report to the server, in the Blender add-on's format."""
+    post("/report_usages", {"report": report}, api_key)
+
+
+def unsubscribe() -> None:
+    """Tell the Client this editor is going away (best effort).
+
+    A Client shared with Blender or another editor keeps running; it only
+    drops this app's tasks and stops broadcasting to it.
+    """
+    if not _client_ready:
+        return
+    try:
+        _http_request(
+            "POST",
+            f"{get_base_url()}/addons/unsubscribe",
+            body=_minimal_report_data(use_auth=False),
+            connect_timeout=POLL_CONNECT_TIMEOUT,
+            read_timeout=1.0,
+        )
+    except Exception as exc:
+        log.debug("Client unsubscribe failed: %s", exc)
+
+
 # ── Shutdown ─────────────────────────────────────────────────────────────────
 
 
 def shutdown() -> None:
-    """Stop the poller and terminate a client we spawned."""
+    """Leave the Client, stop the poller and terminate a client we spawned."""
     global _client_ready
 
+    unsubscribe()
     _poller_stop.set()
     _client_ready = False
     with _state_lock:
