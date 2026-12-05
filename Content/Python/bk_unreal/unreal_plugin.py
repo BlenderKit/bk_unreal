@@ -51,6 +51,38 @@ def _open_report_impl() -> None:
     report.open_report_window()
 
 
+def _login_impl(*, signup: bool = False) -> None:
+    """Start the browser login (or sign-up) without blocking the editor."""
+    from .core import auth
+
+    auth.login_async(
+        lambda ok: log.info("Blendkit login %s.", "succeeded" if ok else "did not complete"), signup=signup
+    )
+
+
+def _logout_impl() -> None:
+    from .core import auth
+
+    auth.logout()
+
+
+def _change_resolution_impl(resolution: str) -> None:
+    """Swap another texture resolution into the selected Blendkit actor."""
+    from .ui_native import scene_actions
+
+    scene_actions.change_selected_resolution(resolution)
+
+
+def _add_python_entry(menu, section: str, name: str, label: str, tooltip: str, command: str) -> None:
+    import unreal
+
+    entry = unreal.ToolMenuEntry(name=name, type=unreal.MultiBlockType.MENU_ENTRY)
+    entry.set_label(label)
+    entry.set_tool_tip(tooltip)
+    entry.set_string_command(unreal.ToolMenuStringCommandType.PYTHON, "", command)
+    menu.add_menu_entry(section, entry)
+
+
 def _register_menu() -> None:
     import unreal
 
@@ -97,6 +129,46 @@ def _register_menu() -> None:
     )
     bk_menu.add_menu_entry("Actions", settings_entry)
 
+    bk_menu.add_section("Account", "Account")
+    run = "from bk_unreal import unreal_plugin as _p; _p."
+    _add_python_entry(
+        bk_menu,
+        "Account",
+        "Blendkit.LogIn",
+        "Log In...",
+        "Log in to Blendkit in the web browser",
+        run + "_login_impl()",
+    )
+    _add_python_entry(
+        bk_menu,
+        "Account",
+        "Blendkit.SignUp",
+        "Sign Up...",
+        "Create a Blendkit account in the web browser, then log in",
+        run + "_login_impl(signup=True)",
+    )
+    _add_python_entry(bk_menu, "Account", "Blendkit.LogOut", "Log Out", "Log out of Blendkit", run + "_logout_impl()")
+
+    bk_menu.add_section("Assets", "Assets in the Level")
+    resolution_menu = bk_menu.add_sub_menu(
+        "Blendkit",
+        "Assets",
+        "ChangeResolution",
+        "Change Resolution of Selected Asset",
+        "Swap in another texture resolution",
+    )
+    from .ui_native.scene_actions import RESOLUTIONS
+
+    for value, label in RESOLUTIONS:
+        _add_python_entry(
+            resolution_menu,
+            "",
+            f"Blendkit.Resolution.{value}",
+            label,
+            f"Download the {label} version of the selected Blendkit asset and swap it in",
+            run + f"_change_resolution_impl({value!r})",
+        )
+
     bk_menu.add_section("Help", "Help")
     report_entry = unreal.ToolMenuEntry(
         name="Blendkit.ReportProblem",
@@ -137,6 +209,13 @@ def register() -> None:
         log.debug("Client warm-up skipped: %s", exc)
 
     try:
+        from .core import scene_assets
+
+        scene_assets.register_callbacks()
+    except Exception as exc:
+        log.warning("Level-save usage reports unavailable: %s", exc)
+
+    try:
         from .core import editor_thread
         from .ui_native import asset_bar_native, settings
 
@@ -161,6 +240,14 @@ def unregister() -> None:
         menus.refresh_all_widgets()
     except Exception as exc:
         log.debug("Menu unregister skipped: %s", exc)
+
+    try:
+        from .core import client_lib, scene_assets
+
+        scene_assets.unregister_callbacks()
+        client_lib.unsubscribe()
+    except Exception:
+        log.debug("Client unsubscribe skipped", exc_info=True)
 
     try:
         from .core import editor_thread

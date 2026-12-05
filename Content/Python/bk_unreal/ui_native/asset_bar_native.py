@@ -128,7 +128,7 @@ def _make_item(asset: dict[str, Any]):
         name=str(asset.get("name") or ""),
         asset_type=str(asset.get("assetType") or _asset_type),
         can_download=bool(asset.get("canDownload", True)),
-        bookmarked=bk_bookmarks.is_bookmarked(asset_id),
+        bookmarked=bk_bookmarks.is_bookmarked(asset_id, str(asset.get("id") or "")),
         thumbnail_path=_thumb_for(asset),
         description=str(asset.get("description") or ""),
         author_name=author_name,
@@ -284,9 +284,20 @@ def _on_activated(asset_id: str) -> None:
         log.debug("native asset bar: open website failed", exc_info=True)
 
 
+def _on_bookmarks_loaded() -> None:
+    """The account's bookmarks arrived (report-poll thread): refresh the stars."""
+    _run_on_game_thread(lambda: _assets and _push_results())
+
+
+def _on_login_changed() -> None:
+    """Login or logout (report-poll thread): load the account's bookmarks."""
+    bk_bookmarks.refresh()
+    _run_on_game_thread(lambda: _assets and _push_results())
+
+
 def _on_bookmark_toggled(asset_id: str) -> None:
     """Bookmark badge / context menu toggle (game thread)."""
-    bk_bookmarks.toggle(asset_id)
+    bk_bookmarks.toggle(asset_id, _assets.get(asset_id))
     # Re-push current results so the star reflects the new state.
     _push_results()
 
@@ -318,6 +329,14 @@ def install() -> None:
         for delegate, callback in _bound_delegates:
             delegate.add_callable(callback)
         client_lib.register_thumbnail_callback(_on_thumbnail)
+        bk_bookmarks.add_listener(_on_bookmarks_loaded)
+        try:
+            from ..core import auth
+
+            auth.add_login_listener(_on_login_changed)
+        except Exception:
+            log.debug("native asset bar: login listener unavailable", exc_info=True)
+        bk_bookmarks.refresh()
         _installed = True
 
 
@@ -347,6 +366,13 @@ def shutdown() -> None:
     _bound_delegates.clear()
     _bridge_ref = None
     client_lib.register_thumbnail_callback(None)
+    bk_bookmarks.remove_listener(_on_bookmarks_loaded)
+    try:
+        from ..core import auth
+
+        auth.remove_login_listener(_on_login_changed)
+    except Exception:
+        pass
     _assets.clear()
     _loading = False
     _next_url = ""

@@ -10,11 +10,14 @@ from typing import Any
 log = logging.getLogger(__name__)
 
 
-def import_hdri(image_path: str, *, rotation_z: float = 0.0) -> Any:
-    """Save an environment texture and create a Sky Light on the editor thread.
+def import_hdri(image_path: str, *, rotation_z: float = 0.0, existing: Any = None) -> Any:
+    """Save an environment texture and show it in a Sky Light on the editor thread.
 
     The original download remains a 360 image. Unreal represents long-lat
     environment textures internally as TextureCube assets, including EXRs.
+    As in Blender, where a new HDRI replaces the world texture, the cubemap of
+    *existing* (the Blendkit Sky Light already in the level) is replaced
+    instead of adding another light.
     """
     if not os.path.isfile(image_path):
         raise FileNotFoundError(f"HDRI image does not exist: {image_path}")
@@ -43,6 +46,16 @@ def import_hdri(image_path: str, *, rotation_z: float = 0.0) -> Any:
         raise TypeError(f"The HDRI destination is not an environment texture: {package_name}")
     if not unreal.EditorAssetLibrary.save_loaded_asset(texture):
         raise RuntimeError(f"Unreal could not save the HDRI texture: {package_name}")
+
+    if existing is not None:
+        component = existing.get_component_by_class(unreal.SkyLightComponent)
+        if component is not None:
+            with unreal.ScopedEditorTransaction("Replace Blendkit HDRI"):
+                existing.set_actor_label(f"Blendkit HDRI - {name}")
+                component.set_cubemap(texture)
+                component.set_source_cubemap_angle(float(rotation_z))
+            log.info("Replaced the Blendkit HDRI environment: %s", image_path)
+            return existing
 
     with unreal.ScopedEditorTransaction("Import Blendkit HDRI"):
         actor = unreal.EditorLevelLibrary.spawn_actor_from_class(unreal.SkyLight, unreal.Vector(0.0, 0.0, 0.0))

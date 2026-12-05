@@ -131,7 +131,7 @@ def test_hdri_import_failure_reaches_finished_callback(tmp_path, monkeypatch) ->
     assert controller.finished
     assert controller.error == "HDRI decode failed"
     assert finished == [(False, "Failed")]
-    assert dialogs == ["HDRI decode failed"]
+    assert dialogs == ["HDRI decode failed (while: Importing)"]
 
 
 def test_slow_editor_import_is_not_abandoned(tmp_path, monkeypatch) -> None:
