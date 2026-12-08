@@ -30,6 +30,7 @@ public class BlendkitViewport : ModuleRules
 			"AssetRegistry",
 			"WorkspaceMenuStructure", // dockable tab menu group
 			"DesktopPlatform",
+			"Projects",           // IPluginManager: locate the logo in the plugin
 		});
 	}
 }

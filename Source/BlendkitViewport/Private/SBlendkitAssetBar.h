@@ -55,6 +55,10 @@ private:
 	void OnSearchCommitted(const FText& Text, ETextCommit::Type CommitType);
 	void TriggerSearch();
 	void OnListScrolled(double ScrollOffset);
+	void OpenSettings();
+
+	/** Blendkit logo for the header, loaded from the plugin's icons. */
+	TSharedPtr<FSlateBrush> LogoBrush;
 
 	TArray<TSharedPtr<FString>> AssetTypes;
 	TSharedPtr<FString> CurrentType;
