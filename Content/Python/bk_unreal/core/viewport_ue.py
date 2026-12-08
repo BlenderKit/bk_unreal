@@ -580,6 +580,65 @@ def raycast(ray_start: Any, ray_end: Any) -> tuple[bool, tuple[float, float, flo
     return False, (ox + dx, oy + dy, oz + dz), (0.0, 0.0, 1.0), False
 
 
+def material_target(ray_start: Any, ray_end: Any) -> tuple[Any, int, tuple[float, float, float]]:
+    """Return ``(component, material_slot, location)`` under the ray for a material drop.
+
+    ``component`` is None when nothing that can hold a material is hit (no floor
+    fallback: a material needs a mesh). ``material_slot`` is -1 when the slot
+    under the cursor cannot be resolved, meaning "every slot".
+    """
+    unreal_mod = _unreal()
+    miss = (None, -1, (ray_end.x, ray_end.y, ray_end.z)) if ray_end is not None else (None, -1, (0.0, 0.0, 0.0))
+    if unreal_mod is None:
+        return miss
+    global _warned_line_trace
+    try:
+        hit, point, _normal, component, slot = unreal_mod.BlendkitViewportLibrary.trace_material_target(
+            ray_start, ray_end
+        )
+    except Exception as exc:
+        if not _warned_line_trace:
+            log.warning("Native material trace failed; rebuild BlendkitViewport and restart Unreal: %s", exc)
+            _warned_line_trace = True
+        return miss
+    if not hit or component is None:
+        return miss
+    return component, int(slot), (point.x, point.y, point.z)
+
+
+def update_material_preview(component: Any, slot: int, location: tuple, label: str) -> None:
+    """Highlight the mesh a dragged material would land on (bounds box + label), or a red miss cross."""
+    unreal_mod = _unreal()
+    if unreal_mod is None:
+        return
+    upp = _units_per_pixel(unreal_mod, location)
+    thickness = max(_MIN_WORLD_THICKNESS, _BOX_THICKNESS_PX * upp)
+    if component is None:
+        color = unreal_mod.LinearColor(*(c / 255.0 for c in _COLOR_MISS), 1.0)
+        size = 8.0 * upp
+        x, y, z = location
+        _draw_line(unreal_mod, (x - size, y, z), (x + size, y, z), color, thickness)
+        _draw_line(unreal_mod, (x, y - size, z), (x, y + size, z), color, thickness)
+        _set_debug_text(unreal_mod, True, location, "Drop on a mesh", color)
+        return
+    color = unreal_mod.LinearColor(*(c / 255.0 for c in _COLOR_HIT), 1.0)
+    try:
+        origin, extent, _radius = unreal_mod.SystemLibrary.get_component_bounds(component)
+        lo = (origin.x - extent.x, origin.y - extent.y, origin.z - extent.z)
+        hi = (origin.x + extent.x, origin.y + extent.y, origin.z + extent.z)
+        corners = _bbox_corners(lo, hi)
+        for a, b in _BOX_EDGES:
+            _draw_line(unreal_mod, corners[a], corners[b], color, thickness)
+    except Exception:
+        log.debug("material preview: component bounds unavailable", exc_info=True)
+    owner = component.get_owner() if hasattr(component, "get_owner") else None
+    target = (
+        owner.get_actor_label() if owner is not None and hasattr(owner, "get_actor_label") else component.get_name()
+    )
+    where = f"slot {slot}" if slot >= 0 else "all slots"
+    _set_debug_text(unreal_mod, True, location, f"{label} -> {target} ({where})", color)
+
+
 # ── preview (debug-draw, no persistent actor needed) ────────────────────────
 
 

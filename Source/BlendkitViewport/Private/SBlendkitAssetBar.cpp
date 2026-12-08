@@ -2,6 +2,10 @@
 
 #include "BlendkitBridge.h"
 
+#include "Brushes/SlateRoundedBoxBrush.h"
+#include "Framework/Docking/TabManager.h"
+#include "Interfaces/IPluginManager.h"
+
 #include "Framework/Application/SlateApplication.h"
 #include "Framework/MultiBox/MultiBoxBuilder.h"
 #include "IImageWrapper.h"
@@ -14,7 +18,10 @@
 #include "HAL/PlatformApplicationMisc.h"
 #include "Widgets/Images/SImage.h"
 #include "Widgets/Input/SButton.h"
+#include "Widgets/Input/SCheckBox.h"
 #include "Widgets/Input/SComboBox.h"
+#include "Widgets/Input/SSpinBox.h"
+#include "Widgets/Layout/SExpandableArea.h"
 #include "Widgets/Input/SSearchBox.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SBorder.h"
@@ -31,6 +38,31 @@ namespace
 {
 	constexpr float TileWidth = 130.f;
 	constexpr float TileHeight = 152.f;
+
+	// Same palette as the Maya and Houdini panels, so the add-ons look like one product.
+	FLinearColor Hex(const TCHAR* Value)
+	{
+		return FLinearColor::FromSRGBColor(FColor::FromHex(Value));
+	}
+	const FSlateBrush* WhiteBrush()
+	{
+		return FCoreStyle::Get().GetBrush("WhiteBrush");
+	}
+	const FSlateBrush* PillBrush(bool bChecked)
+	{
+		static const FSlateRoundedBoxBrush Off(FLinearColor::Transparent, 11.f, Hex(TEXT("555555")), 1.f);
+		static const FSlateRoundedBoxBrush On(Hex(TEXT("0078d4")), 11.f, Hex(TEXT("0078d4")), 1.f);
+		return bChecked ? &On : &Off;
+	}
+	FText AssetTypeLabel(const FString& Type)
+	{
+		if (Type == TEXT("model")) return LOCTEXT("TypeModels", "Models");
+		if (Type == TEXT("material")) return LOCTEXT("TypeMaterials", "Materials");
+		if (Type == TEXT("scene")) return LOCTEXT("TypeScenes", "Scenes");
+		if (Type == TEXT("hdr")) return LOCTEXT("TypeHdris", "HDRIs");
+		if (Type == TEXT("printable")) return LOCTEXT("TypePrintables", "Printables");
+		return FText::FromString(Type);
+	}
 
 	/** Decode a downloaded thumbnail (png/jpg) into a Slate brush. webp may not
 	 *  decode on all engine versions — returns nullptr and the tile stays blank. */
@@ -361,6 +393,11 @@ public:
 			[
 				SNew(SBorder)
 				.Padding(3.f)
+				.BorderImage(WhiteBrush())
+				.BorderBackgroundColor_Lambda([this]()
+				{
+					return IsHovered() ? Hex(TEXT("2f2f2f")) : Hex(TEXT("252525"));
+				})
 				[
 					SNew(SVerticalBox)
 					+ SVerticalBox::Slot()
@@ -398,6 +435,7 @@ public:
 					[
 						SNew(STextBlock)
 						.Text(FText::FromString(Item.IsValid() ? Item->Name : FString()))
+						.ColorAndOpacity(Hex(TEXT("dedede")))
 						.Font(FCoreStyle::GetDefaultFontStyle("Regular", 8))
 						.Justification(ETextJustify::Center)
 						.WrapTextAt(TileWidth - 12.f)
@@ -616,74 +654,200 @@ void SBlendkitAssetBar::Construct(const FArguments& InArgs)
 		}
 	}
 
+	const FString LogoPath = IPluginManager::Get().FindPlugin(TEXT("Blendkit")).IsValid()
+		? FPaths::Combine(IPluginManager::Get().FindPlugin(TEXT("Blendkit"))->GetContentDir(), TEXT("Python/bk_unreal/data/icons/blendkit_logo.png"))
+		: FString();
+	LogoBrush = LogoPath.IsEmpty() ? nullptr : MakeImageBrush(LogoPath);
+
+	TSharedRef<SHorizontalBox> Pills = SNew(SHorizontalBox);
+	for (const TSharedPtr<FString>& Type : AssetTypes)
+	{
+		Pills->AddSlot()
+		.AutoWidth()
+		.Padding(0.f, 0.f, 4.f, 0.f)
+		[
+			SNew(SButton)
+			.ButtonStyle(FCoreStyle::Get(), "NoBorder")
+			.Cursor(EMouseCursor::Hand)
+			.OnClicked_Lambda([this, Type]()
+			{
+				if (Type != CurrentType)
+				{
+					CurrentType = Type;
+					TriggerSearch();
+				}
+				return FReply::Handled();
+			})
+			[
+				SNew(SBox)
+				.HeightOverride(22.f)
+				[
+					SNew(SBorder)
+					.BorderImage_Lambda([this, Type]() { return PillBrush(Type == CurrentType); })
+					.Padding(FMargin(8.f, 0.f))
+					.VAlign(VAlign_Center)
+					[
+						SNew(STextBlock)
+						.Text(AssetTypeLabel(*Type))
+						.Font(FCoreStyle::GetDefaultFontStyle("Regular", 8))
+						.ColorAndOpacity_Lambda([this, Type]()
+						{
+							return FSlateColor(Type == CurrentType ? FLinearColor::White : Hex(TEXT("aaaaaa")));
+						})
+					]
+				]
+			]
+		];
+	}
+
 	ChildSlot
 	[
 		SNew(SVerticalBox)
+		// Brand header: logo, name, account and settings.
+		+ SVerticalBox::Slot()
+		.AutoHeight()
+		[
+			SNew(SBox)
+			.HeightOverride(36.f)
+			[
+				SNew(SBorder)
+				.BorderImage(WhiteBrush())
+				.BorderBackgroundColor(Hex(TEXT("2a6bd6")))
+				.Padding(FMargin(10.f, 4.f))
+				.VAlign(VAlign_Center)
+				[
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot()
+					.AutoWidth()
+					.VAlign(VAlign_Center)
+					.Padding(0.f, 0.f, 8.f, 0.f)
+					[
+						SNew(SBox)
+						.WidthOverride(24.f)
+						.HeightOverride(24.f)
+						[
+							SNew(SImage)
+							.Image_Lambda([this]() -> const FSlateBrush* { return LogoBrush.Get(); })
+						]
+					]
+					+ SHorizontalBox::Slot()
+					.AutoWidth()
+					.VAlign(VAlign_Center)
+					[
+						SNew(STextBlock)
+						.Text(LOCTEXT("BrandName", "Blendkit"))
+						.Font(FCoreStyle::GetDefaultFontStyle("Bold", 10))
+						.ColorAndOpacity(FLinearColor::White)
+					]
+					+ SHorizontalBox::Slot()
+					.FillWidth(1.f)
+					[
+						SNew(SSpacer)
+					]
+					+ SHorizontalBox::Slot()
+					.AutoWidth()
+					.VAlign(VAlign_Center)
+					.Padding(0.f, 0.f, 8.f, 0.f)
+					[
+						SNew(SButton)
+						.ButtonStyle(FCoreStyle::Get(), "NoBorder")
+						.Cursor(EMouseCursor::Hand)
+						.ToolTipText(LOCTEXT("AccountTip", "Log in or manage the account in Blendkit settings"))
+						.OnClicked_Lambda([this]() { OpenSettings(); return FReply::Handled(); })
+						[
+							SNew(STextBlock)
+							.ColorAndOpacity(FLinearColor::White)
+							.Text_Lambda([]()
+							{
+								const UBlendkitBridge* Bridge = UBlendkitBridge::Get();
+								if (Bridge && Bridge->GetSettings().bLoginPending)
+								{
+									return LOCTEXT("AccountPending", "Logging in\u2026");
+								}
+								return Bridge && Bridge->GetSettings().bLoggedIn
+									? LOCTEXT("AccountLoggedIn", "Logged in")
+									: LOCTEXT("AccountLogIn", "Log in");
+							})
+						]
+					]
+					+ SHorizontalBox::Slot()
+					.AutoWidth()
+					.VAlign(VAlign_Center)
+					[
+						SNew(SButton)
+						.ButtonStyle(FCoreStyle::Get(), "NoBorder")
+						.Cursor(EMouseCursor::Hand)
+						.ToolTipText(LOCTEXT("SettingsTip", "Open Blendkit settings"))
+						.OnClicked_Lambda([this]() { OpenSettings(); return FReply::Handled(); })
+						[
+							SNew(STextBlock)
+							.Text(FText::FromString(TEXT("\u2699")))
+							.Font(FCoreStyle::GetDefaultFontStyle("Regular", 13))
+							.ColorAndOpacity(FLinearColor::White)
+						]
+					]
+				]
+			]
+		]
 		// Search row.
 		+ SVerticalBox::Slot()
 		.AutoHeight()
-		.Padding(4.f)
+		.Padding(6.f, 6.f, 6.f, 4.f)
 		[
 			SNew(SHorizontalBox)
-			+ SHorizontalBox::Slot()
-			.AutoWidth()
-			.VAlign(VAlign_Center)
-			.Padding(0.f, 0.f, 4.f, 0.f)
-			[
-				SNew(SComboBox<TSharedPtr<FString>>)
-				.OptionsSource(&AssetTypes)
-				.InitiallySelectedItem(CurrentType)
-				.OnGenerateWidget_Lambda([](TSharedPtr<FString> In)
-				{
-					return SNew(STextBlock).Text(FText::FromString(In.IsValid() ? *In : FString()));
-				})
-				.OnSelectionChanged_Lambda([this](TSharedPtr<FString> In, ESelectInfo::Type)
-				{
-					if (In.IsValid() && In != CurrentType)
-					{
-						CurrentType = In;
-						TriggerSearch();
-					}
-				})
-				[
-					SNew(STextBlock)
-					.Text_Lambda([this]()
-					{
-						return FText::FromString(CurrentType.IsValid() ? *CurrentType : FString());
-					})
-				]
-			]
 			+ SHorizontalBox::Slot()
 			.FillWidth(1.f)
 			.VAlign(VAlign_Center)
 			[
 				SAssignNew(SearchBox, SSearchBox)
-				.HintText(LOCTEXT("SearchHint", "Search Blendkit…"))
+				.HintText(LOCTEXT("SearchHint", "Search Blendkit assets\u2026"))
 				.OnTextCommitted(this, &SBlendkitAssetBar::OnSearchCommitted)
 				.OnSearchGlassClicked_Lambda([this]() { TriggerSearch(); return FReply::Handled(); })
 			]
+			+ SHorizontalBox::Slot()
+			.AutoWidth()
+			.VAlign(VAlign_Center)
+			.Padding(4.f, 0.f, 0.f, 0.f)
+			[
+				SNew(SButton)
+				.Text(LOCTEXT("SearchButton", "Search"))
+				.OnClicked_Lambda([this]() { TriggerSearch(); return FReply::Handled(); })
+			]
 		]
+		// Asset-type pills.
 		+ SVerticalBox::Slot()
 		.AutoHeight()
-		.Padding(4.f, 0.f, 4.f, 4.f)
+		.Padding(6.f, 0.f, 6.f, 4.f)
+		[
+			Pills
+		]
+		// Filters (collapsible, same set as the Maya plugin).
+		+ SVerticalBox::Slot()
+		.AutoHeight()
+		[
+			MakeFiltersPanel()
+		]
+		// Order row.
+		+ SVerticalBox::Slot()
+		.AutoHeight()
+		.Padding(8.f, 4.f)
 		[
 			SNew(SHorizontalBox)
 			+ SHorizontalBox::Slot()
 			.AutoWidth()
 			.VAlign(VAlign_Center)
-			.Padding(2.f, 0.f, 8.f, 0.f)
+			.Padding(0.f, 0.f, 6.f, 0.f)
 			[
 				SNew(STextBlock)
 				.Text(LOCTEXT("OrderLabel", "Order"))
 			]
 			+ SHorizontalBox::Slot()
 			.FillWidth(1.f)
-			.MaxWidth(210.f)
 			[
 				SNew(SComboBox<TSharedPtr<FSearchOrder>>)
 				.OptionsSource(&SearchOrders)
 				.InitiallySelectedItem(CurrentOrder)
-				.ToolTipText(LOCTEXT("OrderTip", "Search result order"))
+				.ToolTipText(LOCTEXT("OrderTip", "Search result order. Default uses relevance for keywords and recent uploads otherwise."))
 				.OnGenerateWidget_Lambda([](TSharedPtr<FSearchOrder> Order)
 				{
 					return SNew(STextBlock).Text(Order->Value);
@@ -707,19 +871,37 @@ void SBlendkitAssetBar::Construct(const FArguments& InArgs)
 				]
 			]
 		]
+		// Separator.
+		+ SVerticalBox::Slot()
+		.AutoHeight()
+		[
+			SNew(SBox)
+			.HeightOverride(1.f)
+			[
+				SNew(SBorder)
+				.BorderImage(WhiteBrush())
+				.BorderBackgroundColor(Hex(TEXT("333333")))
+			]
+		]
 		// Status line.
 		+ SVerticalBox::Slot()
 		.AutoHeight()
-		.Padding(6.f, 0.f, 6.f, 4.f)
+		.Padding(8.f, 4.f)
 		[
 			SAssignNew(StatusText, STextBlock)
 			.Text(FText::GetEmpty())
+			.ColorAndOpacity(Hex(TEXT("888888")))
 			.Font(FCoreStyle::GetDefaultFontStyle("Regular", 8))
 		]
 		// Grid.
 		+ SVerticalBox::Slot()
 		.FillHeight(1.f)
 		[
+			SNew(SBorder)
+			.BorderImage(WhiteBrush())
+			.BorderBackgroundColor(Hex(TEXT("1e1e1e")))
+			.Padding(4.f)
+			[
 			SAssignNew(TileView, STileView<TSharedPtr<FBlendkitTileItem>>)
 			.ListItemsSource(&Items)
 			.OnGenerateTile(this, &SBlendkitAssetBar::OnGenerateTile)
@@ -727,6 +909,7 @@ void SBlendkitAssetBar::Construct(const FArguments& InArgs)
 			.ItemWidth(TileWidth)
 			.ItemHeight(TileHeight)
 			.SelectionMode(ESelectionMode::None)
+			]
 		]
 	];
 
@@ -738,6 +921,239 @@ void SBlendkitAssetBar::Construct(const FArguments& InArgs)
 		RebuildItems();
 		OnStatusChanged(Bridge->GetStatus());
 	}
+}
+
+TSharedRef<SWidget> SBlendkitAssetBar::MakeFilterCheck(const FText& Label, bool* Value, const FText& Tip)
+{
+	return SNew(SCheckBox)
+		.ToolTipText(Tip)
+		.IsChecked_Lambda([Value]() { return *Value ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+		.OnCheckStateChanged_Lambda([this, Value](ECheckBoxState State)
+		{
+			*Value = State == ECheckBoxState::Checked;
+			TriggerSearch();
+		})
+		[
+			SNew(STextBlock).Text(Label)
+		];
+}
+
+TSharedRef<SWidget> SBlendkitAssetBar::MakeFilterRange(bool* Enabled, int32* Min, int32* Max, int32 Lo, int32 Hi, int32 Step, const FText& Suffix)
+{
+	auto Spin = [this, Enabled, Lo, Hi, Step](int32* Value)
+	{
+		return SNew(SBox)
+			.WidthOverride(84.f)
+			[
+				SNew(SSpinBox<int32>)
+				.MinValue(Lo)
+				.MaxValue(Hi)
+				.Delta(Step)
+				.IsEnabled_Lambda([Enabled]() { return *Enabled; })
+				.Value_Lambda([Value]() { return *Value; })
+				.OnValueChanged_Lambda([Value](int32 In) { *Value = In; })
+				.OnValueCommitted_Lambda([this, Value](int32 In, ETextCommit::Type)
+				{
+					*Value = In;
+					TriggerSearch();
+				})
+			];
+	};
+	return SNew(SHorizontalBox)
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(20.f, 0.f, 4.f, 0.f)
+		[
+			SNew(STextBlock).Text(LOCTEXT("FilterMin", "Min"))
+		]
+		+ SHorizontalBox::Slot().AutoWidth()
+		[
+			Spin(Min)
+		]
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(6.f, 0.f, 4.f, 0.f)
+		[
+			SNew(STextBlock).Text(LOCTEXT("FilterMax", "Max"))
+		]
+		+ SHorizontalBox::Slot().AutoWidth()
+		[
+			Spin(Max)
+		]
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(4.f, 0.f)
+		[
+			SNew(STextBlock).Text(Suffix)
+		];
+}
+
+TSharedRef<SWidget> SBlendkitAssetBar::MakeFilterCombo(const FText& Label, TArray<TSharedPtr<FSearchOrder>>* Options, FString* Value)
+{
+	auto Current = [Options, Value]() -> TSharedPtr<FSearchOrder>
+	{
+		for (const TSharedPtr<FSearchOrder>& Option : *Options)
+		{
+			if (Option->Key == *Value)
+			{
+				return Option;
+			}
+		}
+		return (*Options)[0];
+	};
+	return SNew(SHorizontalBox)
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.f, 0.f, 6.f, 0.f)
+		[
+			SNew(STextBlock).Text(Label)
+		]
+		+ SHorizontalBox::Slot().AutoWidth()
+		[
+			SNew(SBox)
+			.WidthOverride(130.f)
+			[
+				SNew(SComboBox<TSharedPtr<FSearchOrder>>)
+				.OptionsSource(Options)
+				.InitiallySelectedItem(Current())
+				.OnGenerateWidget_Lambda([](TSharedPtr<FSearchOrder> Option)
+				{
+					return SNew(STextBlock).Text(Option->Value);
+				})
+				.OnSelectionChanged_Lambda([this, Value](TSharedPtr<FSearchOrder> Option, ESelectInfo::Type)
+				{
+					if (Option.IsValid() && Option->Key != *Value)
+					{
+						*Value = Option->Key;
+						TriggerSearch();
+					}
+				})
+				[
+					SNew(STextBlock).Text_Lambda([Current]() { return Current()->Value; })
+				]
+			]
+		];
+}
+
+FText SBlendkitAssetBar::GetFiltersHeader() const
+{
+	const UBlendkitBridge* Bridge = UBlendkitBridge::Get();
+	if (!Bridge)
+	{
+		return LOCTEXT("Filters", "Filters");
+	}
+	const FBlendkitSearchFilters& F = Bridge->SearchFilters;
+	const int32 Active = int32(F.bFreeOnly) + int32(F.bMyAssetsOnly) + int32(F.bBookmarkedOnly) + int32(F.QualityLimit > 0)
+		+ int32(F.License != TEXT("ANY")) + int32(F.bAnimatedOnly) + int32(F.bTextureResolution) + int32(F.bPolyCount)
+		+ int32(F.bFileSize) + int32(F.Style != TEXT("ANY")) + int32(F.Condition != TEXT("UNSPECIFIED")) + int32(F.bDesignYear)
+		+ int32(F.bGeometryNodes);
+	return Active > 0
+		? FText::Format(LOCTEXT("FiltersActive", "Filters ({0} active)"), FText::AsNumber(Active))
+		: LOCTEXT("Filters", "Filters");
+}
+
+TSharedRef<SWidget> SBlendkitAssetBar::MakeFiltersPanel()
+{
+	UBlendkitBridge* Bridge = UBlendkitBridge::Get();
+	if (!Bridge)
+	{
+		return SNullWidget::NullWidget;
+	}
+	FBlendkitSearchFilters& F = Bridge->SearchFilters;
+
+	LicenseOptions = {
+		MakeShared<FSearchOrder>(TEXT("ANY"), LOCTEXT("LicenseAny", "Any")),
+		MakeShared<FSearchOrder>(TEXT("FREE"), LOCTEXT("LicenseFree", "Free")),
+		MakeShared<FSearchOrder>(TEXT("ROYALTY_FREE"), LOCTEXT("LicenseRoyaltyFree", "Royalty Free")),
+		MakeShared<FSearchOrder>(TEXT("FULL"), LOCTEXT("LicenseFull", "Full")),
+		MakeShared<FSearchOrder>(TEXT("USAGE_RIGHTS"), LOCTEXT("LicenseUsageRights", "Usage Rights")),
+	};
+	StyleOptions = {
+		MakeShared<FSearchOrder>(TEXT("ANY"), LOCTEXT("StyleAny", "Any")),
+		MakeShared<FSearchOrder>(TEXT("REALISTIC"), LOCTEXT("StyleRealistic", "Realistic")),
+		MakeShared<FSearchOrder>(TEXT("PAINTERLY"), LOCTEXT("StylePainterly", "Painterly")),
+		MakeShared<FSearchOrder>(TEXT("LOWPOLY"), LOCTEXT("StyleLowpoly", "Lowpoly")),
+		MakeShared<FSearchOrder>(TEXT("ANIME"), LOCTEXT("StyleAnime", "Anime")),
+		MakeShared<FSearchOrder>(TEXT("2D_VECTOR"), LOCTEXT("Style2DVector", "2D Vector")),
+		MakeShared<FSearchOrder>(TEXT("3D_GRAPHICS"), LOCTEXT("Style3DGraphics", "3D Graphics")),
+		MakeShared<FSearchOrder>(TEXT("OTHER"), LOCTEXT("StyleOther", "Other")),
+	};
+	ConditionOptions = {
+		MakeShared<FSearchOrder>(TEXT("UNSPECIFIED"), LOCTEXT("ConditionAny", "Any")),
+		MakeShared<FSearchOrder>(TEXT("NEW"), LOCTEXT("ConditionNew", "New")),
+		MakeShared<FSearchOrder>(TEXT("USED"), LOCTEXT("ConditionUsed", "Used")),
+		MakeShared<FSearchOrder>(TEXT("OLD"), LOCTEXT("ConditionOld", "Old")),
+		MakeShared<FSearchOrder>(TEXT("DESOLATE"), LOCTEXT("ConditionDesolate", "Desolate")),
+	};
+
+	// Model-only filters are hidden for other asset types (the server ignores them there).
+	auto ModelOnly = [this]()
+	{
+		return CurrentType.IsValid() && *CurrentType == TEXT("model") ? EVisibility::Visible : EVisibility::Collapsed;
+	};
+	auto Row = [](const TSharedRef<SWidget>& Widget)
+	{
+		return SNew(SBox).Padding(FMargin(0.f, 2.f))[Widget];
+	};
+
+	return SNew(SExpandableArea)
+		.InitiallyCollapsed(true)
+		.BorderImage(WhiteBrush())
+		.BorderBackgroundColor(Hex(TEXT("334066")))
+		.BodyBorderImage(WhiteBrush())
+		.BodyBorderBackgroundColor(Hex(TEXT("252525")))
+		.HeaderPadding(FMargin(6.f, 3.f))
+		.Padding(FMargin(12.f, 6.f, 12.f, 8.f))
+		.HeaderContent()
+		[
+			SNew(STextBlock)
+			.Text_Lambda([this]() { return GetFiltersHeader(); })
+			.ColorAndOpacity(Hex(TEXT("c8d0e0")))
+			.Font(FCoreStyle::GetDefaultFontStyle("Regular", 8))
+		]
+		.BodyContent()
+		[
+			SNew(SVerticalBox)
+			+ SVerticalBox::Slot().AutoHeight()[Row(MakeFilterCheck(LOCTEXT("FreeOnly", "Free assets only"), &F.bFreeOnly))]
+			+ SVerticalBox::Slot().AutoHeight()[Row(MakeFilterCheck(LOCTEXT("MyAssetsOnly", "My assets only"), &F.bMyAssetsOnly,
+				LOCTEXT("MyAssetsOnlyTip", "Only assets uploaded by the logged-in account, including unvalidated ones")))]
+			+ SVerticalBox::Slot().AutoHeight()[Row(MakeFilterCheck(LOCTEXT("BookmarkedOnly", "Bookmarked only"), &F.bBookmarkedOnly))]
+			+ SVerticalBox::Slot().AutoHeight()
+			[
+				Row(SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.f, 0.f, 6.f, 0.f)
+				[
+					SNew(STextBlock).Text(LOCTEXT("MinQuality", "Minimum quality"))
+				]
+				+ SHorizontalBox::Slot().AutoWidth()
+				[
+					SNew(SBox).WidthOverride(60.f)
+					[
+						SNew(SSpinBox<int32>)
+						.MinValue(0)
+						.MaxValue(10)
+						.ToolTipText(LOCTEXT("MinQualityTip", "0 = no limit"))
+						.Value_Lambda([&F]() { return F.QualityLimit; })
+						.OnValueChanged_Lambda([&F](int32 In) { F.QualityLimit = In; })
+						.OnValueCommitted_Lambda([this, &F](int32 In, ETextCommit::Type)
+						{
+							F.QualityLimit = In;
+							TriggerSearch();
+						})
+					]
+				])
+			]
+			+ SVerticalBox::Slot().AutoHeight()[Row(MakeFilterCombo(LOCTEXT("License", "License"), &LicenseOptions, &F.License))]
+			+ SVerticalBox::Slot().AutoHeight()[Row(MakeFilterCheck(LOCTEXT("AnimatedOnly", "Animated assets only"), &F.bAnimatedOnly))]
+			+ SVerticalBox::Slot().AutoHeight()[Row(MakeFilterCheck(LOCTEXT("TexRes", "Limit texture resolution"), &F.bTextureResolution))]
+			+ SVerticalBox::Slot().AutoHeight()[Row(MakeFilterRange(&F.bTextureResolution, &F.TextureResolutionMin, &F.TextureResolutionMax, 64, 16384, 256, LOCTEXT("Px", "px")))]
+			+ SVerticalBox::Slot().AutoHeight()[Row(MakeFilterCheck(LOCTEXT("FileSize", "Limit file size"), &F.bFileSize))]
+			+ SVerticalBox::Slot().AutoHeight()[Row(MakeFilterRange(&F.bFileSize, &F.FileSizeMin, &F.FileSizeMax, 0, 10000, 10, LOCTEXT("MB", "MB")))]
+			+ SVerticalBox::Slot().AutoHeight()
+			[
+				SNew(SVerticalBox)
+				.Visibility_Lambda(ModelOnly)
+				+ SVerticalBox::Slot().AutoHeight()[Row(MakeFilterCheck(LOCTEXT("PolyCount", "Limit polygon count"), &F.bPolyCount))]
+				+ SVerticalBox::Slot().AutoHeight()[Row(MakeFilterRange(&F.bPolyCount, &F.PolyCountMinK, &F.PolyCountMaxK, 0, 100000, 10, LOCTEXT("KFaces", "k faces")))]
+				+ SVerticalBox::Slot().AutoHeight()[Row(MakeFilterCombo(LOCTEXT("Style", "Style"), &StyleOptions, &F.Style))]
+				+ SVerticalBox::Slot().AutoHeight()[Row(MakeFilterCombo(LOCTEXT("Condition", "Condition"), &ConditionOptions, &F.Condition))]
+				+ SVerticalBox::Slot().AutoHeight()[Row(MakeFilterCheck(LOCTEXT("DesignYear", "Limit design year"), &F.bDesignYear))]
+				+ SVerticalBox::Slot().AutoHeight()[Row(MakeFilterRange(&F.bDesignYear, &F.DesignYearMin, &F.DesignYearMax, 1800, 2100, 1, FText::GetEmpty()))]
+				+ SVerticalBox::Slot().AutoHeight()[Row(MakeFilterCheck(LOCTEXT("GeoNodes", "Geometry nodes only"), &F.bGeometryNodes))]
+			]
+		];
 }
 
 SBlendkitAssetBar::~SBlendkitAssetBar()
@@ -863,6 +1279,11 @@ void SBlendkitAssetBar::OnStatusChanged(const FString& Text)
 	{
 		StatusText->SetText(FText::FromString(Text));
 	}
+}
+
+void SBlendkitAssetBar::OpenSettings()
+{
+	FGlobalTabmanager::Get()->TryInvokeTab(FTabId(FName(TEXT("BlendkitSettings"))));
 }
 
 TSharedRef<ITableRow> SBlendkitAssetBar::OnGenerateTile(TSharedPtr<FBlendkitTileItem> Item, const TSharedRef<STableViewBase>& Owner)

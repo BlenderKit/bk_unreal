@@ -14,6 +14,8 @@
 #include "BlendkitViewportLibrary.generated.h"
 
 class UTextureCube;
+class UPrimitiveComponent;
+class UMaterialInterface;
 
 UCLASS()
 class UBlendkitViewportLibrary : public UBlueprintFunctionLibrary
@@ -40,6 +42,17 @@ public:
 	 * Returns explicit out values because FHitResult is opaque in Unreal Python. */
 	UFUNCTION(BlueprintCallable, Category = "Blendkit|Viewport")
 	static void TracePlacementRay(const FVector& RayStart, const FVector& RayEnd, bool& bHit, FVector& HitLocation, FVector& HitNormal);
+
+	/** Trace for a material drop target: the primitive component under the ray and
+	 * the material slot hit (complex collision + face index). MaterialIndex is -1
+	 * when the slot cannot be resolved (e.g. simple collision only); Component is
+	 * null when nothing that can hold materials was hit. */
+	UFUNCTION(BlueprintCallable, Category = "Blendkit|Viewport")
+	static void TraceMaterialTarget(const FVector& RayStart, const FVector& RayEnd, bool& bHit, FVector& HitLocation, FVector& HitNormal, UPrimitiveComponent*& Component, int32& MaterialIndex);
+
+	/** Assign Material to one slot of Component (all slots when SlotIndex < 0) inside an undoable transaction. */
+	UFUNCTION(BlueprintCallable, Category = "Blendkit|Import")
+	static void AssignMaterialToComponent(UPrimitiveComponent* Component, UMaterialInterface* Material, int32 SlotIndex, bool& bAssigned);
 
 	/** Fills bValid + OutUnitsPerPixel with how many world (cm) units one
 	 * screen pixel covers at WorldLocation, in the viewport currently under

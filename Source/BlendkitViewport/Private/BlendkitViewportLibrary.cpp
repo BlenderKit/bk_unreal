@@ -13,6 +13,9 @@
 #include "UnrealClient.h"
 #include "DrawDebugHelpers.h"
 #include "CollisionQueryParams.h"
+#include "Components/PrimitiveComponent.h"
+#include "Materials/MaterialInterface.h"
+#include "ScopedTransaction.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "EditorFramework/AssetImportData.h"
 #include "Engine/TextureCube.h"
@@ -167,6 +170,80 @@ void UBlendkitViewportLibrary::TracePlacementRay(const FVector& RayStart, const 
 	{
 		HitLocation = Hit.ImpactPoint;
 		HitNormal = Hit.ImpactNormal;
+	}
+}
+
+void UBlendkitViewportLibrary::TraceMaterialTarget(const FVector& RayStart, const FVector& RayEnd, bool& bHit, FVector& HitLocation, FVector& HitNormal, UPrimitiveComponent*& Component, int32& MaterialIndex)
+{
+	bHit = false;
+	HitLocation = FVector::ZeroVector;
+	HitNormal = FVector::UpVector;
+	Component = nullptr;
+	MaterialIndex = INDEX_NONE;
+	UWorld* World = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
+	if (World == nullptr)
+	{
+		return;
+	}
+
+	FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(BlendkitMaterialTarget), true);
+	QueryParams.bReturnFaceIndex = true;
+	FHitResult Hit;
+	bHit = World->LineTraceSingleByObjectType(Hit, RayStart, RayEnd, FCollisionObjectQueryParams(FCollisionObjectQueryParams::AllObjects), QueryParams);
+	if (!bHit)
+	{
+		return;
+	}
+	HitLocation = Hit.ImpactPoint;
+	HitNormal = Hit.ImpactNormal;
+	UPrimitiveComponent* Primitive = Hit.GetComponent();
+	if (Primitive == nullptr || Primitive->GetNumMaterials() == 0)
+	{
+		return;
+	}
+	Component = Primitive;
+	if (Primitive->GetNumMaterials() == 1)
+	{
+		MaterialIndex = 0;
+		return;
+	}
+	int32 SectionIndex = INDEX_NONE;
+	if (Hit.FaceIndex != INDEX_NONE)
+	{
+		// The section's material identifies the slot; the first slot using it wins.
+		if (UMaterialInterface* HitMaterial = Primitive->GetMaterialFromCollisionFaceIndex(Hit.FaceIndex, SectionIndex))
+		{
+			for (int32 Slot = 0; Slot < Primitive->GetNumMaterials(); ++Slot)
+			{
+				if (Primitive->GetMaterial(Slot) == HitMaterial)
+				{
+					MaterialIndex = Slot;
+					break;
+				}
+			}
+		}
+	}
+}
+
+void UBlendkitViewportLibrary::AssignMaterialToComponent(UPrimitiveComponent* Component, UMaterialInterface* Material, int32 SlotIndex, bool& bAssigned)
+{
+	bAssigned = false;
+	if (Component == nullptr || Material == nullptr || Component->GetNumMaterials() == 0)
+	{
+		return;
+	}
+	const FScopedTransaction Transaction(NSLOCTEXT("Blendkit", "AssignMaterial", "Assign BlendKit Material"));
+	Component->Modify();
+	const int32 First = SlotIndex >= 0 ? SlotIndex : 0;
+	const int32 Last = SlotIndex >= 0 ? FMath::Min(SlotIndex, Component->GetNumMaterials() - 1) : Component->GetNumMaterials() - 1;
+	for (int32 Slot = First; Slot <= Last; ++Slot)
+	{
+		Component->SetMaterial(Slot, Material);
+		bAssigned = true;
+	}
+	if (AActor* Owner = Component->GetOwner())
+	{
+		Owner->MarkPackageDirty();
 	}
 }
 

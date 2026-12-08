@@ -42,6 +42,9 @@ class Prefs:
         self.blender_exe: str = ""
         self.blender_version_cache: dict[str, str] = {}
         self.bookmarks: set[str] = set()
+        self.show_on_start: bool = False
+        # Asset-bar Filters panel state, keyed like ``FBlendkitSearchFilters`` (snake_case).
+        self.search_filters: dict[str, Any] = {}
         self._send_usage_data = True
         self._loaded = False
 
@@ -89,6 +92,10 @@ class Prefs:
         cache = data.get("blender_version_cache")
         if isinstance(cache, dict):
             self.blender_version_cache = {str(k): str(v) for k, v in cache.items()}
+        self.show_on_start = bool(data.get("show_on_start", self.show_on_start))
+        filters = data.get("search_filters")
+        if isinstance(filters, dict):
+            self.search_filters = dict(filters)
         marks = data.get("bookmarks")
         if isinstance(marks, list):
             self.bookmarks = {str(m) for m in marks}
@@ -133,6 +140,8 @@ class Prefs:
                         "send_usage_data": self._send_usage_data,
                         "blender_version_cache": self.blender_version_cache,
                         "bookmarks": sorted(self.bookmarks),
+                        "show_on_start": self.show_on_start,
+                        "search_filters": self.search_filters,
                         "global_dir": self._global_dir,
                     },
                     fh,

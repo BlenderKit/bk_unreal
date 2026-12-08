@@ -26,6 +26,13 @@ private:
 	TSharedPtr<SEditableTextBox> BlenderExecutable;
 	TSharedPtr<SEditableTextBox> ApiKey;
 	TSharedPtr<SCheckBox> VerifySsl;
+	TSharedPtr<SCheckBox> SendUsageData;
+	TSharedPtr<SCheckBox> ShowOnStart;
+	TSharedPtr<SEditableTextBox> ProxyAddress;
+	TSharedPtr<SEditableTextBox> TrustedCaCerts;
+	using FProxyOption = TPair<FString, FText>;
+	TArray<TSharedPtr<FProxyOption>> ProxyOptions;
+	TSharedPtr<FProxyOption> Proxy;
 	TSharedPtr<SComboBox<TSharedPtr<FString>>> ResolutionBox;
 	TArray<TSharedPtr<FString>> Resolutions;
 	TSharedPtr<FString> Resolution;
