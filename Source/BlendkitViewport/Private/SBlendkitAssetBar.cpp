@@ -14,7 +14,10 @@
 #include "HAL/PlatformApplicationMisc.h"
 #include "Widgets/Images/SImage.h"
 #include "Widgets/Input/SButton.h"
+#include "Widgets/Input/SCheckBox.h"
 #include "Widgets/Input/SComboBox.h"
+#include "Widgets/Input/SSpinBox.h"
+#include "Widgets/Layout/SExpandableArea.h"
 #include "Widgets/Input/SSearchBox.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SBorder.h"
@@ -707,6 +710,13 @@ void SBlendkitAssetBar::Construct(const FArguments& InArgs)
 				]
 			]
 		]
+		// Filters (collapsible, same set as the Maya plugin).
+		+ SVerticalBox::Slot()
+		.AutoHeight()
+		.Padding(4.f, 0.f, 4.f, 4.f)
+		[
+			MakeFiltersPanel()
+		]
 		// Status line.
 		+ SVerticalBox::Slot()
 		.AutoHeight()
@@ -738,6 +748,230 @@ void SBlendkitAssetBar::Construct(const FArguments& InArgs)
 		RebuildItems();
 		OnStatusChanged(Bridge->GetStatus());
 	}
+}
+
+TSharedRef<SWidget> SBlendkitAssetBar::MakeFilterCheck(const FText& Label, bool* Value, const FText& Tip)
+{
+	return SNew(SCheckBox)
+		.ToolTipText(Tip)
+		.IsChecked_Lambda([Value]() { return *Value ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+		.OnCheckStateChanged_Lambda([this, Value](ECheckBoxState State)
+		{
+			*Value = State == ECheckBoxState::Checked;
+			TriggerSearch();
+		})
+		[
+			SNew(STextBlock).Text(Label)
+		];
+}
+
+TSharedRef<SWidget> SBlendkitAssetBar::MakeFilterRange(bool* Enabled, int32* Min, int32* Max, int32 Lo, int32 Hi, int32 Step, const FText& Suffix)
+{
+	auto Spin = [this, Enabled, Lo, Hi, Step](int32* Value)
+	{
+		return SNew(SBox)
+			.WidthOverride(84.f)
+			[
+				SNew(SSpinBox<int32>)
+				.MinValue(Lo)
+				.MaxValue(Hi)
+				.Delta(Step)
+				.IsEnabled_Lambda([Enabled]() { return *Enabled; })
+				.Value_Lambda([Value]() { return *Value; })
+				.OnValueChanged_Lambda([Value](int32 In) { *Value = In; })
+				.OnValueCommitted_Lambda([this, Value](int32 In, ETextCommit::Type)
+				{
+					*Value = In;
+					TriggerSearch();
+				})
+			];
+	};
+	return SNew(SHorizontalBox)
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(20.f, 0.f, 4.f, 0.f)
+		[
+			SNew(STextBlock).Text(LOCTEXT("FilterMin", "Min"))
+		]
+		+ SHorizontalBox::Slot().AutoWidth()
+		[
+			Spin(Min)
+		]
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(6.f, 0.f, 4.f, 0.f)
+		[
+			SNew(STextBlock).Text(LOCTEXT("FilterMax", "Max"))
+		]
+		+ SHorizontalBox::Slot().AutoWidth()
+		[
+			Spin(Max)
+		]
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(4.f, 0.f)
+		[
+			SNew(STextBlock).Text(Suffix)
+		];
+}
+
+TSharedRef<SWidget> SBlendkitAssetBar::MakeFilterCombo(const FText& Label, TArray<TSharedPtr<FSearchOrder>>* Options, FString* Value)
+{
+	auto Current = [Options, Value]() -> TSharedPtr<FSearchOrder>
+	{
+		for (const TSharedPtr<FSearchOrder>& Option : *Options)
+		{
+			if (Option->Key == *Value)
+			{
+				return Option;
+			}
+		}
+		return (*Options)[0];
+	};
+	return SNew(SHorizontalBox)
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.f, 0.f, 6.f, 0.f)
+		[
+			SNew(STextBlock).Text(Label)
+		]
+		+ SHorizontalBox::Slot().AutoWidth()
+		[
+			SNew(SBox)
+			.WidthOverride(130.f)
+			[
+				SNew(SComboBox<TSharedPtr<FSearchOrder>>)
+				.OptionsSource(Options)
+				.InitiallySelectedItem(Current())
+				.OnGenerateWidget_Lambda([](TSharedPtr<FSearchOrder> Option)
+				{
+					return SNew(STextBlock).Text(Option->Value);
+				})
+				.OnSelectionChanged_Lambda([this, Value](TSharedPtr<FSearchOrder> Option, ESelectInfo::Type)
+				{
+					if (Option.IsValid() && Option->Key != *Value)
+					{
+						*Value = Option->Key;
+						TriggerSearch();
+					}
+				})
+				[
+					SNew(STextBlock).Text_Lambda([Current]() { return Current()->Value; })
+				]
+			]
+		];
+}
+
+FText SBlendkitAssetBar::GetFiltersHeader() const
+{
+	const UBlendkitBridge* Bridge = UBlendkitBridge::Get();
+	if (!Bridge)
+	{
+		return LOCTEXT("Filters", "Filters");
+	}
+	const FBlendkitSearchFilters& F = Bridge->SearchFilters;
+	const int32 Active = int32(F.bFreeOnly) + int32(F.bMyAssetsOnly) + int32(F.bBookmarkedOnly) + int32(F.QualityLimit > 0)
+		+ int32(F.License != TEXT("ANY")) + int32(F.bAnimatedOnly) + int32(F.bTextureResolution) + int32(F.bPolyCount)
+		+ int32(F.bFileSize) + int32(F.Style != TEXT("ANY")) + int32(F.Condition != TEXT("UNSPECIFIED")) + int32(F.bDesignYear)
+		+ int32(F.bGeometryNodes);
+	return Active > 0
+		? FText::Format(LOCTEXT("FiltersActive", "Filters ({0} active)"), FText::AsNumber(Active))
+		: LOCTEXT("Filters", "Filters");
+}
+
+TSharedRef<SWidget> SBlendkitAssetBar::MakeFiltersPanel()
+{
+	UBlendkitBridge* Bridge = UBlendkitBridge::Get();
+	if (!Bridge)
+	{
+		return SNullWidget::NullWidget;
+	}
+	FBlendkitSearchFilters& F = Bridge->SearchFilters;
+
+	LicenseOptions = {
+		MakeShared<FSearchOrder>(TEXT("ANY"), LOCTEXT("LicenseAny", "Any")),
+		MakeShared<FSearchOrder>(TEXT("FREE"), LOCTEXT("LicenseFree", "Free")),
+		MakeShared<FSearchOrder>(TEXT("ROYALTY_FREE"), LOCTEXT("LicenseRoyaltyFree", "Royalty Free")),
+		MakeShared<FSearchOrder>(TEXT("FULL"), LOCTEXT("LicenseFull", "Full")),
+		MakeShared<FSearchOrder>(TEXT("USAGE_RIGHTS"), LOCTEXT("LicenseUsageRights", "Usage Rights")),
+	};
+	StyleOptions = {
+		MakeShared<FSearchOrder>(TEXT("ANY"), LOCTEXT("StyleAny", "Any")),
+		MakeShared<FSearchOrder>(TEXT("REALISTIC"), LOCTEXT("StyleRealistic", "Realistic")),
+		MakeShared<FSearchOrder>(TEXT("PAINTERLY"), LOCTEXT("StylePainterly", "Painterly")),
+		MakeShared<FSearchOrder>(TEXT("LOWPOLY"), LOCTEXT("StyleLowpoly", "Lowpoly")),
+		MakeShared<FSearchOrder>(TEXT("ANIME"), LOCTEXT("StyleAnime", "Anime")),
+		MakeShared<FSearchOrder>(TEXT("2D_VECTOR"), LOCTEXT("Style2DVector", "2D Vector")),
+		MakeShared<FSearchOrder>(TEXT("3D_GRAPHICS"), LOCTEXT("Style3DGraphics", "3D Graphics")),
+		MakeShared<FSearchOrder>(TEXT("OTHER"), LOCTEXT("StyleOther", "Other")),
+	};
+	ConditionOptions = {
+		MakeShared<FSearchOrder>(TEXT("UNSPECIFIED"), LOCTEXT("ConditionAny", "Any")),
+		MakeShared<FSearchOrder>(TEXT("NEW"), LOCTEXT("ConditionNew", "New")),
+		MakeShared<FSearchOrder>(TEXT("USED"), LOCTEXT("ConditionUsed", "Used")),
+		MakeShared<FSearchOrder>(TEXT("OLD"), LOCTEXT("ConditionOld", "Old")),
+		MakeShared<FSearchOrder>(TEXT("DESOLATE"), LOCTEXT("ConditionDesolate", "Desolate")),
+	};
+
+	// Model-only filters are hidden for other asset types (the server ignores them there).
+	auto ModelOnly = [this]()
+	{
+		return CurrentType.IsValid() && *CurrentType == TEXT("model") ? EVisibility::Visible : EVisibility::Collapsed;
+	};
+	auto Row = [](const TSharedRef<SWidget>& Widget)
+	{
+		return SNew(SBox).Padding(FMargin(0.f, 2.f))[Widget];
+	};
+
+	return SNew(SExpandableArea)
+		.InitiallyCollapsed(true)
+		.HeaderContent()
+		[
+			SNew(STextBlock).Text_Lambda([this]() { return GetFiltersHeader(); })
+		]
+		.BodyContent()
+		[
+			SNew(SVerticalBox)
+			+ SVerticalBox::Slot().AutoHeight()[Row(MakeFilterCheck(LOCTEXT("FreeOnly", "Free assets only"), &F.bFreeOnly))]
+			+ SVerticalBox::Slot().AutoHeight()[Row(MakeFilterCheck(LOCTEXT("MyAssetsOnly", "My assets only"), &F.bMyAssetsOnly,
+				LOCTEXT("MyAssetsOnlyTip", "Only assets uploaded by the logged-in account, including unvalidated ones")))]
+			+ SVerticalBox::Slot().AutoHeight()[Row(MakeFilterCheck(LOCTEXT("BookmarkedOnly", "Bookmarked only"), &F.bBookmarkedOnly))]
+			+ SVerticalBox::Slot().AutoHeight()
+			[
+				Row(SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.f, 0.f, 6.f, 0.f)
+				[
+					SNew(STextBlock).Text(LOCTEXT("MinQuality", "Minimum quality"))
+				]
+				+ SHorizontalBox::Slot().AutoWidth()
+				[
+					SNew(SBox).WidthOverride(60.f)
+					[
+						SNew(SSpinBox<int32>)
+						.MinValue(0)
+						.MaxValue(10)
+						.ToolTipText(LOCTEXT("MinQualityTip", "0 = no limit"))
+						.Value_Lambda([&F]() { return F.QualityLimit; })
+						.OnValueChanged_Lambda([&F](int32 In) { F.QualityLimit = In; })
+						.OnValueCommitted_Lambda([this, &F](int32 In, ETextCommit::Type)
+						{
+							F.QualityLimit = In;
+							TriggerSearch();
+						})
+					]
+				])
+			]
+			+ SVerticalBox::Slot().AutoHeight()[Row(MakeFilterCombo(LOCTEXT("License", "License"), &LicenseOptions, &F.License))]
+			+ SVerticalBox::Slot().AutoHeight()[Row(MakeFilterCheck(LOCTEXT("AnimatedOnly", "Animated assets only"), &F.bAnimatedOnly))]
+			+ SVerticalBox::Slot().AutoHeight()[Row(MakeFilterCheck(LOCTEXT("TexRes", "Limit texture resolution"), &F.bTextureResolution))]
+			+ SVerticalBox::Slot().AutoHeight()[Row(MakeFilterRange(&F.bTextureResolution, &F.TextureResolutionMin, &F.TextureResolutionMax, 64, 16384, 256, LOCTEXT("Px", "px")))]
+			+ SVerticalBox::Slot().AutoHeight()[Row(MakeFilterCheck(LOCTEXT("FileSize", "Limit file size"), &F.bFileSize))]
+			+ SVerticalBox::Slot().AutoHeight()[Row(MakeFilterRange(&F.bFileSize, &F.FileSizeMin, &F.FileSizeMax, 0, 10000, 10, LOCTEXT("MB", "MB")))]
+			+ SVerticalBox::Slot().AutoHeight()
+			[
+				SNew(SVerticalBox)
+				.Visibility_Lambda(ModelOnly)
+				+ SVerticalBox::Slot().AutoHeight()[Row(MakeFilterCheck(LOCTEXT("PolyCount", "Limit polygon count"), &F.bPolyCount))]
+				+ SVerticalBox::Slot().AutoHeight()[Row(MakeFilterRange(&F.bPolyCount, &F.PolyCountMinK, &F.PolyCountMaxK, 0, 100000, 10, LOCTEXT("KFaces", "k faces")))]
+				+ SVerticalBox::Slot().AutoHeight()[Row(MakeFilterCombo(LOCTEXT("Style", "Style"), &StyleOptions, &F.Style))]
+				+ SVerticalBox::Slot().AutoHeight()[Row(MakeFilterCombo(LOCTEXT("Condition", "Condition"), &ConditionOptions, &F.Condition))]
+				+ SVerticalBox::Slot().AutoHeight()[Row(MakeFilterCheck(LOCTEXT("DesignYear", "Limit design year"), &F.bDesignYear))]
+				+ SVerticalBox::Slot().AutoHeight()[Row(MakeFilterRange(&F.bDesignYear, &F.DesignYearMin, &F.DesignYearMax, 1800, 2100, 1, FText::GetEmpty()))]
+				+ SVerticalBox::Slot().AutoHeight()[Row(MakeFilterCheck(LOCTEXT("GeoNodes", "Geometry nodes only"), &F.bGeometryNodes))]
+			]
+		];
 }
 
 SBlendkitAssetBar::~SBlendkitAssetBar()

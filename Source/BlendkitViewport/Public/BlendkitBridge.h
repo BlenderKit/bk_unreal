@@ -85,6 +85,22 @@ struct FBlendkitSettings
 	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
 	bool bVerifySsl = true;
 
+	/** SYSTEM, ENVIRONMENT, NONE or CUSTOM (matches the client's --proxy_which). */
+	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
+	FString ProxyWhich = TEXT("SYSTEM");
+
+	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
+	FString ProxyAddress;
+
+	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
+	FString TrustedCaCerts;
+
+	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
+	bool bSendUsageData = true;
+
+	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
+	bool bShowOnStart = false;
+
 	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
 	bool bLoggedIn = false;
 
@@ -102,6 +118,82 @@ struct FBlendkitSettings
 
 	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
 	FString Message;
+};
+
+/** Search filters edited in the asset bar's Filters panel (same set as the Maya plugin). */
+USTRUCT(BlueprintType)
+struct FBlendkitSearchFilters
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
+	bool bFreeOnly = false;
+
+	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
+	bool bMyAssetsOnly = false;
+
+	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
+	bool bBookmarkedOnly = false;
+
+	/** Minimum quality rating, 0 = off. */
+	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
+	int32 QualityLimit = 0;
+
+	/** ANY, FREE, ROYALTY_FREE, FULL or USAGE_RIGHTS. */
+	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
+	FString License = TEXT("ANY");
+
+	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
+	bool bAnimatedOnly = false;
+
+	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
+	bool bTextureResolution = false;
+
+	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
+	int32 TextureResolutionMin = 256;
+
+	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
+	int32 TextureResolutionMax = 4096;
+
+	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
+	bool bPolyCount = false;
+
+	/** Face counts in thousands, as in the Maya panel. */
+	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
+	int32 PolyCountMinK = 0;
+
+	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
+	int32 PolyCountMaxK = 0;
+
+	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
+	bool bFileSize = false;
+
+	/** Megabytes. */
+	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
+	int32 FileSizeMin = 0;
+
+	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
+	int32 FileSizeMax = 500;
+
+	/** ANY, REALISTIC, PAINTERLY, LOWPOLY, ANIME, 2D_VECTOR, 3D_GRAPHICS or OTHER. */
+	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
+	FString Style = TEXT("ANY");
+
+	/** UNSPECIFIED, NEW, USED, OLD or DESOLATE. */
+	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
+	FString Condition = TEXT("UNSPECIFIED");
+
+	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
+	bool bDesignYear = false;
+
+	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
+	int32 DesignYearMin = 1950;
+
+	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
+	int32 DesignYearMax = 2030;
+
+	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
+	bool bGeometryNodes = false;
 };
 
 USTRUCT(BlueprintType)
@@ -180,6 +272,10 @@ public:
 	// Slate -> Python (Python binds via add_callable).
 	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
 	FString SearchOrder;
+
+	/** Filters panel state; Slate writes it before broadcasting OnSearchRequested, Python seeds it from prefs. */
+	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
+	FBlendkitSearchFilters SearchFilters;
 
 	UPROPERTY(BlueprintAssignable, Category = "Blendkit")
 	FBlendkitSearchRequested OnSearchRequested;

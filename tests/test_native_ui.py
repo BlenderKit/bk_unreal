@@ -76,19 +76,66 @@ def test_native_settings_lifecycle(native_settings):
     assert native_settings.bridge.on_login_requested.callbacks == []
 
 
+def _saved(native_settings, **overrides):
+    values = {
+        "global_dir": native_settings.prefs.global_dir,
+        "blender_executable": "",
+        "resolution": "ORIGINAL",
+        "verify_ssl": True,
+        "proxy_which": "SYSTEM",
+        "proxy_address": "",
+        "trusted_ca_certs": "",
+        "send_usage_data": True,
+        "show_on_start": False,
+    }
+    values.update(overrides)
+    return SimpleNamespace(**values)
+
+
 def test_native_settings_save(native_settings):
     """Persist the same preferences without a Qt dialog."""
+    settings._on_settings_saved(_saved(native_settings, resolution="2048"))
+    assert native_settings.prefs.resolution == "2048"
+    assert native_settings.snapshots[-1].message == "Settings saved."
+
+
+def test_native_settings_save_parity_fields(native_settings):
+    """Persist the networking, usage-data and startup settings the Maya plugin offers."""
     settings._on_settings_saved(
-        SimpleNamespace(
-            global_dir=native_settings.prefs.global_dir,
-            blender_executable="",
-            resolution="2048",
+        _saved(
+            native_settings,
             verify_ssl=False,
+            proxy_which="custom",
+            proxy_address=" http://proxy:8080 ",
+            trusted_ca_certs="C:/certs.pem",
+            send_usage_data=False,
+            show_on_start=True,
         )
     )
-    assert native_settings.prefs.resolution == "2048"
-    assert native_settings.prefs.ssl_verification is False
-    assert native_settings.snapshots[-1].message == "Settings saved."
+    prefs = native_settings.prefs
+    assert (prefs.proxy_which, prefs.proxy_address, prefs.trusted_ca_certs) == (
+        "CUSTOM",
+        "http://proxy:8080",
+        "C:/certs.pem",
+    )
+    assert prefs.ssl_verification is False
+    assert prefs.send_usage_data is False
+    assert prefs.show_on_start is True
+    snapshot = native_settings.snapshots[-1]
+    assert snapshot.proxy_which == "CUSTOM"
+    assert snapshot.show_on_start is True
+    assert "Restart the editor" in snapshot.message
+    reloaded = Prefs()
+    reloaded.global_dir = prefs.global_dir
+    reloaded._load()
+    assert (reloaded.proxy_which, reloaded.show_on_start) == ("CUSTOM", True)
+
+
+def test_native_settings_rejects_custom_proxy_without_address(native_settings):
+    """A custom proxy needs an address; keep the previous mode."""
+    settings._on_settings_saved(_saved(native_settings, proxy_which="CUSTOM"))
+    assert native_settings.prefs.proxy_which == "SYSTEM"
+    assert "proxy address" in native_settings.snapshots[-1].message
 
 
 def test_native_settings_rejects_invalid_resolution(native_settings):
@@ -265,3 +312,41 @@ def test_native_search_preserves_order_for_pagination(monkeypatch):
     assert queries[-1]["order"] == ""
     assert "next" not in queries[-1]
     assert asset_bar_native._active_generation == generation + 1
+
+
+def test_native_search_applies_filters(monkeypatch, tmp_path):
+    """Send the Filters panel state with the search and keep it for the next page."""
+    from bk_unreal.ui_native import asset_bar_native
+
+    filters = SimpleNamespace(**asset_bar_native.bk_search.FILTER_DEFAULTS)
+    filters.free_only = True
+    filters.style = "LOWPOLY"
+    filters.my_assets_only = True
+    bridge = SimpleNamespace(search_order="", search_filters=filters, set_status=lambda text: None)
+    preferences = Prefs()
+    preferences._loaded = True
+    preferences.global_dir = str(tmp_path)
+    queries = []
+    for name in ("_asset_type", "_search_text", "_search_order", "_search_filters", "_next_url", "_loading"):
+        monkeypatch.setattr(asset_bar_native, name, getattr(asset_bar_native, name))
+    monkeypatch.setattr(asset_bar_native, "_active_generation", 0)
+    monkeypatch.setattr(asset_bar_native, "_assets", {})
+    monkeypatch.setattr(asset_bar_native, "prefs", preferences)
+    monkeypatch.setattr(asset_bar_native, "_bridge", lambda: bridge)
+    monkeypatch.setattr(asset_bar_native.client_lib, "clear_thumbnail_cache", lambda: None)
+    monkeypatch.setattr(asset_bar_native, "_run_query", lambda query, **kwargs: queries.append(query))
+    from bk_unreal.core import auth
+
+    monkeypatch.setattr(auth, "get_user_id", lambda: 77)
+
+    asset_bar_native._on_search("", "model")
+    assert queries[-1]["filters"] == {"is_free": "true", "modelStyle": "LOWPOLY", "author_id": 77}
+    assert preferences.search_filters["style"] == "LOWPOLY"
+
+    asset_bar_native._on_search("", "material")
+    assert "modelStyle" not in queries[-1]["filters"]
+
+    asset_bar_native._loading = False
+    asset_bar_native._next_url = "https://example.com/next"
+    asset_bar_native._on_load_more()
+    assert queries[-1]["filters"]["author_id"] == 77

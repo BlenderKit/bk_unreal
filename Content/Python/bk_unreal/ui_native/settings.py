@@ -65,12 +65,27 @@ def _on_account_changed() -> None:
     _queue(_refresh_account)
 
 
+PROXY_MODES: tuple[str, ...] = ("SYSTEM", "ENVIRONMENT", "NONE", "CUSTOM")
+
+
+def _network_state() -> dict[str, Any]:
+    """Settings fields shared with the Maya plugin's General/Networking tabs."""
+    return {
+        "proxy_which": prefs.proxy_which,
+        "proxy_address": prefs.proxy_address,
+        "trusted_ca_certs": prefs.trusted_ca_certs,
+        "send_usage_data": prefs.send_usage_data,
+        "show_on_start": prefs.show_on_start,
+    }
+
+
 def _on_settings_requested() -> None:
     _state.update(
         global_dir=prefs.global_dir,
         blender_executable=prefs.blender_exe,
         resolution=prefs.resolution,
         verify_ssl=prefs.ssl_verification,
+        **_network_state(),
         message="",
     )
     _refresh_account()
@@ -82,6 +97,26 @@ def _on_settings_saved(settings: Any) -> None:
         _state["message"] = "Invalid import resolution."
         _publish()
         return
+    proxy_which = str(settings.proxy_which or "SYSTEM").upper()
+    if proxy_which not in PROXY_MODES:
+        _state["message"] = "Invalid proxy mode."
+        _publish()
+        return
+    if proxy_which == "CUSTOM" and not settings.proxy_address.strip():
+        _state["message"] = "Enter a custom proxy address or pick another proxy mode."
+        _publish()
+        return
+    network_changed = (
+        proxy_which != prefs.proxy_which
+        or settings.proxy_address.strip() != prefs.proxy_address
+        or settings.trusted_ca_certs.strip() != prefs.trusted_ca_certs
+        or bool(settings.verify_ssl) != prefs.ssl_verification
+    )
+    prefs.proxy_which = proxy_which
+    prefs.proxy_address = settings.proxy_address.strip()
+    prefs.trusted_ca_certs = settings.trusted_ca_certs.strip()
+    prefs.send_usage_data = bool(settings.send_usage_data)
+    prefs.show_on_start = bool(settings.show_on_start)
     prefs.global_dir = settings.global_dir.strip()
     prefs.ssl_verification = bool(settings.verify_ssl)
     prefs.resolution = settings.resolution
@@ -92,7 +127,8 @@ def _on_settings_saved(settings: Any) -> None:
         blender_executable=prefs.blender_exe,
         resolution=prefs.resolution,
         verify_ssl=prefs.ssl_verification,
-        message="Settings saved.",
+        **_network_state(),
+        message="Settings saved." + (" Restart the editor to apply network changes." if network_changed else ""),
     )
     _publish()
     _on_detect_blender(prefs.blender_exe)

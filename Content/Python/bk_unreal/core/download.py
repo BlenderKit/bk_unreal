@@ -62,7 +62,8 @@ def model_cache_dir(asset_data: dict[str, Any], resolution: str) -> str:
     slug = _slugify(str(asset_data.get("slug") or asset_data.get("name") or asset_data.get("assetBaseId") or "asset"))
     asset_id = str(asset_data.get("id") or asset_data.get("assetBaseId") or "0")
     token = resolution_token(resolution)
-    return os.path.join(global_dir, "models", f"{slug}_{asset_id}", f"{slug}_{token}_{asset_id}")
+    root = "materials" if str(asset_data.get("assetType") or "").lower() == "material" else "models"
+    return os.path.join(global_dir, root, f"{slug}_{asset_id}", f"{slug}_{token}_{asset_id}")
 
 
 def build_export_args(blend_path: str, output_dir: str, resolution: str) -> dict[str, Any]:
@@ -275,6 +276,7 @@ class DownloadController:
         finished_callback: Callable[[bool, str], None] | None = None,
         resolution: str = "",
         replace_actor: Any = None,
+        material_target: tuple[Any, int] | None = None,
     ) -> None:
         self.asset_data = asset_data
         self.drop_location = drop_location
@@ -283,6 +285,9 @@ class DownloadController:
         self.drop_pivot_offset = drop_pivot_offset
         self.asset_id = str(asset_data.get("assetBaseId") or asset_data.get("id") or "")
         self.is_hdri = str(asset_data.get("assetType") or "").lower() in ("hdr", "hdri")
+        self.is_material = str(asset_data.get("assetType") or "").lower() == "material"
+        # (component, slot) a material asset is assigned to; slot -1 means every slot.
+        self.material_target = material_target
         # A resolution change of a placed asset passes its actor: the new file
         # is swapped into it instead of spawning another actor.
         self.resolution = str(resolution or prefs.prefs.resolution)
@@ -333,7 +338,7 @@ class DownloadController:
             else:
                 from . import usd_import as importer
 
-                import_path = self._existing_source()
+                import_path = "" if self.is_material else self._existing_source()
                 if import_path:
                     self._notify_progress(0.9, "Using the asset already in the level")
                 else:
@@ -376,6 +381,9 @@ class DownloadController:
 
             started.set()
             try:
+                if self.is_material:
+                    self._apply_material(usd_path, usd_import)
+                    return
                 if self.is_hdri:
                     existing = self.replace_actor or scene_assets.find_hdri_actor()
                     extra = {"existing": existing} if existing is not None else {}
@@ -409,6 +417,14 @@ class DownloadController:
         completed.wait()
         if failure:
             raise failure[0]
+
+    def _apply_material(self, usd_path: str, usd_import: Any) -> None:
+        """Import the material asset and assign it to the drop target (editor thread)."""
+        if not self.material_target or self.material_target[0] is None:
+            raise RuntimeError("No mesh to apply the material to.")
+        component, slot = self.material_target
+        material = usd_import.import_material_asset(usd_path, self.asset_data)
+        usd_import.assign_material(component, material, slot)
 
     def _existing_source(self) -> str:
         """Converted file of this version and resolution already placed in the level, or ''."""
@@ -548,6 +564,9 @@ class DownloadController:
             max_resolution=str(args["max_resolution"]),
             export_mtlx=True,
             normal_map_target=str(args["normal_map_target"]),
+            asset_type=str(self.asset_data.get("assetType") or "model"),
+            asset_name=str(self.asset_data.get("name") or ""),
+            asset_id=self.asset_id,
             asset_data=self.asset_data,
         )
         task_id = resp.get("task_id")

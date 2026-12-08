@@ -23,6 +23,7 @@ from typing import Any
 from ..core import bookmarks as bk_bookmarks
 from ..core import client_lib, editor_thread, placement
 from ..core import search as bk_search
+from ..core.prefs import prefs
 
 log = logging.getLogger(__name__)
 
@@ -35,6 +36,7 @@ _assets: dict[str, dict[str, Any]] = {}
 _asset_type = "model"
 _search_text = ""
 _search_order = ""
+_search_filters: dict[str, Any] = {}
 _next_url = ""
 _loading = False
 _active_generation = 0
@@ -215,12 +217,42 @@ def _run_query(query: dict[str, Any], *, replace: bool, failed_msg: str) -> None
     client_lib.asset_search_async(query, _tempdir, _on_task, on_failed=_on_failed)
 
 
+def _read_filters(bridge: Any) -> dict[str, Any]:
+    """Filters-panel state from the bridge as a plain dict (prefs on failure)."""
+    struct = getattr(bridge, "search_filters", None)
+    if struct is None:
+        return bk_search.normalize_filters(prefs.search_filters)
+    return bk_search.normalize_filters({key: getattr(struct, key, None) for key in bk_search.FILTER_DEFAULTS})
+
+
+def _seed_filters(bridge: Any) -> None:
+    """Restore the saved Filters-panel state into the bridge before Slate builds the panel."""
+    try:
+        import unreal
+
+        bridge.search_filters = unreal.BlendkitSearchFilters(**bk_search.normalize_filters(prefs.search_filters))
+    except Exception:
+        log.debug("native asset bar: could not seed search filters", exc_info=True)
+
+
+def _filter_params(asset_type: str, filters: dict[str, Any]) -> dict[str, Any]:
+    user_id = None
+    if filters.get("my_assets_only"):
+        try:
+            from ..core import auth
+
+            user_id = auth.get_user_id()
+        except Exception:
+            log.debug("native asset bar: user id unavailable for My assets only", exc_info=True)
+    return bk_search.filter_params(filters, asset_type, user_id)
+
+
 # ── bridge delegate handlers ──────────────────────────────────────────────────
 
 
 def _on_search(query_text: str, asset_type: str) -> None:
     """Slate requested a search (already on the game thread)."""
-    global _asset_type, _search_text, _search_order, _next_url, _loading, _active_generation
+    global _asset_type, _search_text, _search_order, _search_filters, _next_url, _loading, _active_generation
     _active_generation += 1
     _asset_type = asset_type or "model"
     _search_text = query_text or ""
@@ -231,10 +263,19 @@ def _on_search(query_text: str, asset_type: str) -> None:
 
     bridge = _bridge()
     _search_order = getattr(bridge, "search_order", "") or ""
+    filters = _read_filters(bridge)
+    if filters != bk_search.normalize_filters(prefs.search_filters):
+        prefs.search_filters = filters
+        prefs.save()
+    _search_filters = _filter_params(_asset_type, filters)
     if bridge is not None:
         bridge.set_status("Searching…")
 
-    query = bk_search.build_query(asset_type=_asset_type, search_text=_search_text, extra={"order": _search_order})
+    query = bk_search.build_query(
+        asset_type=_asset_type,
+        search_text=_search_text,
+        extra={"order": _search_order, "filters": _search_filters},
+    )
     _run_query(
         query,
         replace=True,
@@ -248,7 +289,11 @@ def _on_load_more() -> None:
     if _loading or not _next_url:
         return
     _loading = True
-    query = bk_search.build_query(asset_type=_asset_type, search_text=_search_text, extra={"order": _search_order})
+    query = bk_search.build_query(
+        asset_type=_asset_type,
+        search_text=_search_text,
+        extra={"order": _search_order, "filters": _search_filters},
+    )
     query["next"] = _next_url
     _run_query(query, replace=False, failed_msg="")
 
@@ -319,6 +364,7 @@ def install() -> None:
 
         _tempdir = tempfile.mkdtemp(prefix="bk_unreal_native_")
         editor_thread.install()
+        _seed_filters(bridge)
         _bound_delegates = [
             (bridge.on_search_requested, _on_search),
             (bridge.on_asset_drag_started, _on_drag),

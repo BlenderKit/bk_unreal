@@ -109,4 +109,108 @@ def import_stage(
     return actor
 
 
-__all__ = ["import_stage"]
+MATERIAL_ROOT = "/Game/Blendkit/Materials"
+
+
+def _content_name(value: str) -> str:
+    """A Content Browser folder/asset-safe name."""
+    cleaned = "".join(ch if ch.isalnum() else "_" for ch in value).strip("_")
+    return cleaned or "Material"
+
+
+def material_destination(asset_data: dict[str, Any]) -> str:
+    """Content folder a material asset is imported into, one per asset version."""
+    name = _content_name(str(asset_data.get("name") or asset_data.get("slug") or "Material"))
+    version = _content_name(str(asset_data.get("id") or asset_data.get("assetBaseId") or ""))[:8]
+    return f"{MATERIAL_ROOT}/{name}_{version}" if version else f"{MATERIAL_ROOT}/{name}"
+
+
+def _materials_in(unreal: Any, folder: str) -> list[Any]:
+    found = []
+    for path in unreal.EditorAssetLibrary.list_assets(folder, recursive=True, include_folder=False):
+        asset = unreal.EditorAssetLibrary.load_asset(path)
+        if isinstance(asset, unreal.MaterialInterface):
+            found.append(asset)
+    return found
+
+
+def _usd_import_options(unreal: Any, *, geometry: bool) -> Any:
+    """USD Stage import options for a materials-only (or materials+geometry) import."""
+    options_class = getattr(unreal, "UsdStageImportOptions", None)
+    if options_class is None:
+        return None
+    options = options_class()
+    for prop, value in (
+        ("import_actors", False),
+        ("import_geometry", geometry),
+        ("import_materials", True),
+        ("import_skeletal_animations", False),
+        ("import_level_sequences", False),
+        ("render_context", "mtlx"),
+    ):
+        try:
+            options.set_editor_property(prop, value)
+        except Exception:
+            log.debug("UsdStageImportOptions has no %s", prop)
+    return options
+
+
+def import_material_asset(usd_path: str, asset_data: dict[str, Any]) -> Any:
+    """Import the material of a material-asset USD into the Content Browser and return it.
+
+    A version already imported is reused. Geometry is skipped; if the importer
+    then yields no material (it only translates materials bound to meshes on
+    some engine versions), it is re-run with the preview plane and every
+    non-material asset it created is deleted again.
+    """
+    if not os.path.isfile(usd_path):
+        raise FileNotFoundError(f"USD stage does not exist: {usd_path}")
+    try:
+        import unreal  # type: ignore[import-not-found]
+    except ImportError as exc:
+        raise RuntimeError("Unreal Python is required to import a material.") from exc
+
+    folder = material_destination(asset_data)
+    if unreal.EditorAssetLibrary.does_directory_exist(folder):
+        existing = _materials_in(unreal, folder)
+        if existing:
+            log.info("Reusing imported material %s", existing[0].get_path_name())
+            return existing[0]
+
+    tools = unreal.AssetToolsHelpers.get_asset_tools()
+    for geometry in (False, True):
+        task = unreal.AssetImportTask()
+        task.set_editor_property("filename", usd_path)
+        task.set_editor_property("destination_path", folder)
+        task.set_editor_property("automated", True)
+        task.set_editor_property("replace_existing", True)
+        task.set_editor_property("save", False)
+        options = _usd_import_options(unreal, geometry=geometry)
+        if options is not None:
+            task.set_editor_property("options", options)
+        tools.import_asset_tasks([task])
+        materials = _materials_in(unreal, folder)
+        if materials:
+            if geometry:
+                for path in unreal.EditorAssetLibrary.list_assets(folder, recursive=True, include_folder=False):
+                    if not isinstance(unreal.EditorAssetLibrary.load_asset(path), unreal.MaterialInterface):
+                        unreal.EditorAssetLibrary.delete_asset(path)
+            # Prefer the asset's own material over helper materials the importer may add.
+            wanted = _content_name(str(asset_data.get("name") or "")).lower()
+            materials.sort(key=lambda m: (wanted not in m.get_name().lower(), m.get_name()))
+            log.info("Imported material %s from %s", materials[0].get_path_name(), usd_path)
+            return materials[0]
+    raise RuntimeError(f"The USD importer produced no material from {os.path.basename(usd_path)}.")
+
+
+def assign_material(component: Any, material: Any, slot: int = -1) -> None:
+    """Assign *material* to *component*'s *slot* (every slot when -1) as one undoable step."""
+    import unreal  # type: ignore[import-not-found]
+
+    assigned = unreal.BlendkitViewportLibrary.assign_material_to_component(component, material, int(slot))
+    if not assigned:
+        raise RuntimeError(f"Could not assign {material.get_name()} to {component.get_name()}.")
+    log.info("Assigned %s to %s (slot %s)", material.get_name(), component.get_name(), slot if slot >= 0 else "all")
+
+
+__all__ = ["assign_material", "import_material_asset", "import_stage", "material_destination"]

@@ -66,6 +66,10 @@ class _State:
     downloading: bool = False
     download_progress: float = 0.0
     download_status: str = ""
+    # Material drags target a mesh component (and slot) instead of placing a bbox.
+    is_material: bool = False
+    target_component: Any = None
+    target_slot: int = -1
 
 
 _active_state = _State(asset_data={}, thumb_path="", bbox_min=(0, 0, 0), bbox_max=(0, 0, 0))
@@ -293,6 +297,22 @@ class DragSession:
             log.info("Cancelling previous active drag session before starting new one.")
             self.cancel()
 
+        if is_material_asset(asset_data):
+            _active_state = _State(
+                asset_data=asset_data,
+                thumb_path=thumb_path,
+                bbox_min=(0.0, 0.0, 0.0),
+                bbox_max=(0.0, 0.0, 0.0),
+                active=True,
+                is_material=True,
+            )
+            log.info("Material drag start: %s", asset_data.get("name", "?"))
+            self._preview_actor = viewport_ue.spawn_preview_actor()
+            viewport_ue.set_placement_realtime_active(True)
+            self._tick_count = 0
+            self._tick_handle = viewport_ue.install_tick(self._poll_cursor)
+            return
+
         bbox_min, bbox_max, pivot_offset = _asset_bbox_with_pivot(asset_data)
         prxc = _load_proxor_payload(asset_data)
         lines, mesh = _preview_from_payload(prxc)
@@ -340,9 +360,53 @@ class DragSession:
         viewport_ue.set_placement_realtime_active(False)
         log.info("Drag cancelled.")
 
+    def _end_without_import(self, reason: str) -> None:
+        _active_state.active = False
+        _active_state.downloading = False
+        viewport_ue.uninstall_tick(self._tick_handle)
+        self._tick_handle = None
+        viewport_ue.destroy_preview_actor(self._preview_actor)
+        self._preview_actor = None
+        viewport_ue.set_placement_realtime_active(False)
+        log.info(reason)
+
+    def _on_material_drop(self) -> None:
+        state = _active_state
+        if state.target_component is None:
+            self._end_without_import("Material drop ignored: no mesh under cursor.")
+            return
+        state.downloading = True
+        state.download_progress = 0.0
+        state.download_status = "Starting"
+        log.info(
+            "Material drop: %s onto %s slot %s",
+            state.asset_data.get("name", "?"),
+            state.target_component.get_name(),
+            state.target_slot,
+        )
+        try:
+            from . import download
+
+            download.DownloadController(
+                asset_data=state.asset_data,
+                drop_location=state.location,
+                drop_normal=state.surface_normal,
+                drop_rotation_z=0.0,
+                material_target=(state.target_component, state.target_slot),
+                progress_callback=self._on_download_progress,
+                finished_callback=self._on_download_finished,
+            ).start()
+        except Exception as exc:  # pragma: no cover - editor-side fallback
+            state.downloading = False
+            self.cancel()
+            log.exception("Material import pipeline start failed: %s", exc)
+
     def _on_drop(self) -> None:
         global _active_state
         if not _active_state.active:
+            return
+        if _active_state.is_material:
+            self._on_material_drop()
             return
         state = _active_state
         _active_state.downloading = True
@@ -464,7 +528,13 @@ class DragSession:
         self._tick_count += 1
 
         if _active_state.downloading:
-            viewport_ue.update_preview_actor(self._preview_actor, _active_state)
+            if _active_state.is_material:
+                label = f"{_active_state.asset_data.get('name', '')} {_active_state.download_status}"
+                viewport_ue.update_material_preview(
+                    _active_state.target_component, _active_state.target_slot, _active_state.location, label
+                )
+            else:
+                viewport_ue.update_preview_actor(self._preview_actor, _active_state)
             return
 
         buttons = viewport_ue.consume_mouse_buttons()
@@ -473,6 +543,18 @@ class DragSession:
             return
         if buttons.get("lmb_up"):
             self._on_drop()
+            return
+
+        if _active_state.is_material:
+            ray = viewport_ue.get_mouse_world_ray()
+            if ray is None:
+                return
+            component, slot, loc = viewport_ue.material_target(*ray)
+            _active_state.target_component = component
+            _active_state.target_slot = slot
+            _active_state.has_hit = component is not None
+            _active_state.location = loc
+            viewport_ue.update_material_preview(component, slot, loc, str(_active_state.asset_data.get("name", "")))
             return
 
         wheel = viewport_ue.consume_wheel_delta()
@@ -489,6 +571,11 @@ class DragSession:
         _active_state.location = loc
 
         viewport_ue.update_preview_actor(self._preview_actor, _active_state)
+
+
+def is_material_asset(asset_data: dict[str, Any]) -> bool:
+    """True for material assets, which are applied to a mesh instead of placed."""
+    return str(asset_data.get("assetType") or "").lower() == "material"
 
 
 def start_drag(asset_data: dict[str, Any], thumb_path: str) -> None:

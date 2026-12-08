@@ -222,6 +222,11 @@ def register() -> None:
         editor_thread.install()
         asset_bar_native.install()
         settings.install()
+        from .core.prefs import prefs
+
+        if prefs.show_on_start:
+            # Deferred to a Slate tick so the tab manager is ready.
+            editor_thread.run_on_editor_thread(asset_bar_native.open_native_asset_bar)
     except Exception as exc:
         log.error("Native UI initialization failed: %s. Rebuild the BlendkitViewport module.", exc)
 

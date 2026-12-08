@@ -62,6 +62,16 @@ private:
 	TArray<TSharedPtr<FSearchOrder>> SearchOrders;
 	TSharedPtr<FSearchOrder> CurrentOrder;
 
+	// Filters panel (state lives in UBlendkitBridge::SearchFilters).
+	TSharedRef<SWidget> MakeFiltersPanel();
+	TSharedRef<SWidget> MakeFilterCheck(const FText& Label, bool* Value, const FText& Tip = FText::GetEmpty());
+	TSharedRef<SWidget> MakeFilterRange(bool* Enabled, int32* Min, int32* Max, int32 Lo, int32 Hi, int32 Step, const FText& Suffix);
+	TSharedRef<SWidget> MakeFilterCombo(const FText& Label, TArray<TSharedPtr<FSearchOrder>>* Options, FString* Value);
+	FText GetFiltersHeader() const;
+	TArray<TSharedPtr<FSearchOrder>> LicenseOptions;
+	TArray<TSharedPtr<FSearchOrder>> StyleOptions;
+	TArray<TSharedPtr<FSearchOrder>> ConditionOptions;
+
 	TArray<TSharedPtr<FBlendkitTileItem>> Items;
 	TSharedPtr<STileView<TSharedPtr<FBlendkitTileItem>>> TileView;
 	TSharedPtr<SSearchBox> SearchBox;
