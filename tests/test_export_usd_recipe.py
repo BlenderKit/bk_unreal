@@ -294,7 +294,7 @@ def test_mtlx_names_become_valid_usd_identifiers(tmp_path, monkeypatch) -> None:
         '<standard_surface name="2_surface" type="surfaceshader">'
         '<input name="base_color" type="color3" nodegraph="06_Material" output="base_color" />'
         "</standard_surface>"
-        '<surfacematerial name="_6_Material" type="material">'
+        '<surfacematerial name="_06_Material" type="material">'
         '<input name="surfaceshader" type="surfaceshader" nodename="2_surface" />'
         "</surfacematerial>"
         "</materialx>",
@@ -303,12 +303,14 @@ def test_mtlx_names_become_valid_usd_identifiers(tmp_path, monkeypatch) -> None:
 
     assert recipe._sanitize_mtlx_names(str(path)) == 3
 
+    # A leading digit gets "_" prepended (not replaced), so "01" and "11" stay distinct;
+    # a clash with an existing name gets a trailing "_".
     text = path.read_text(encoding="utf-8")
-    assert '<nodegraph name="_6_Material_">' in text
-    assert 'nodegraph="_6_Material_" output="base_color"' in text
-    assert '<image name="__img"' in text and 'nodename="__img"' in text
-    assert '<standard_surface name="__surface"' in text and 'nodename="__surface"' in text
-    assert '<surfacematerial name="_6_Material"' in text
+    assert '<nodegraph name="_06_Material_">' in text
+    assert 'nodegraph="_06_Material_" output="base_color"' in text
+    assert '<image name="_1_img"' in text and 'nodename="_1_img"' in text
+    assert '<standard_surface name="_2_surface"' in text and 'nodename="_2_surface"' in text
+    assert '<surfacematerial name="_06_Material"' in text
 
 
 class _FakeMtlxLibrary:
