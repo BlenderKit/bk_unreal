@@ -4,14 +4,14 @@ name: Release
 # Produces platform-specific zips and publishes them to GitHub Releases.
 #
 #   • Every merge / push to `main`   → automatic ALPHA prerelease (versioned)
-#   • Every push to `master`         → STABLE release
-#   • Manual "Run workflow" button   → choose the channel yourself
+#   • Manual "Run workflow" on main  → STABLE release
+#   • Pull requests                  → dev build only, nothing is published
 #
 # The version is computed by `dev.py` as major.minor.YYMMDDHHmm (with a
 # `-alpha` suffix on the alpha channel) and is baked into the plugin itself
 # (Content/Python/bk_unreal/_build_version.py) so users/admins can see exactly
 # what they have installed. Both channels tag as `v<version>`; alpha tags just
-# carry the `-alpha` suffix (e.g. `v0.1.2607101129-alpha`) and are marked as
+# carry the `-alpha` suffix (e.g. `v1.0.2607101129-alpha`) and are marked as
 # pre-release.
 #
 # CLIENT BINARIES:
@@ -26,14 +26,8 @@ on:
   pull_request:
     branches: ['**']
   push:
-    branches: [main, master]
+    branches: [main]
   workflow_dispatch:
-    inputs:
-      channel:
-        description: 'Release channel to build'
-        type: choice
-        options: [alpha, stable]
-        default: stable
 
 permissions:
   contents: read
@@ -49,6 +43,12 @@ jobs:
       channel: ${{ steps.channel.outputs.channel }}
       version: ${{ steps.version.outputs.version }}
     steps:
+      - name: Require main for manual stable releases
+        if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Stable releases must be run from main."
+          exit 1
+
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -57,13 +57,11 @@ jobs:
         id: channel
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            CHANNEL="${{ github.event.inputs.channel }}"
-          elif [ "${{ github.ref }}" = "refs/heads/main" ]; then
-            CHANNEL="alpha"
+            CHANNEL="stable"
           elif [ "${{ github.event_name }}" = "pull_request" ]; then
             CHANNEL="dev"
           else
-            CHANNEL="stable"
+            CHANNEL="alpha"
           fi
           echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
           echo "Selected channel: $CHANNEL"
