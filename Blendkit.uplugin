@@ -1,7 +1,7 @@
 {
     "FileVersion": 3,
     "Version": 1,
-    "VersionName": "0.1",
+    "VersionName": "1.0",
     "FriendlyName": "Blendkit",
     "Description": "Asset search, download and drag&drop from Blendkit directly inside Unreal Engine.",
     "Category": "Content",
@@ -11,7 +11,7 @@
     "MarketplaceURL": "",
     "SupportURL": "https://github.com/BlenderKit/bk_unreal/issues",
     "CanContainContent": true,
-    "IsBetaVersion": true,
+    "IsBetaVersion": false,
     "Installed": false,
     "Modules": [
         {

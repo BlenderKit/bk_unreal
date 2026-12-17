@@ -190,9 +190,9 @@ def build_search_url(query: dict[str, Any], next_url: str = "") -> str:
     try:
         from .. import _version
 
-        ver = _version.get_version()
+        ver = _version.get_api_version()
     except Exception:
-        ver = "0.1.dev"
+        ver = "1.0"
 
     other = {
         "dict_parameters": 1,
