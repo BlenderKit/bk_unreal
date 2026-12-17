@@ -232,6 +232,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FBlendkitTextAction, const FString&,
 DECLARE_MULTICAST_DELEGATE(FBlendkitResultsChanged);
 DECLARE_MULTICAST_DELEGATE_TwoParams(FBlendkitThumbnailChanged, const FString& /*AssetId*/, const FString& /*Path*/);
 DECLARE_MULTICAST_DELEGATE_OneParam(FBlendkitStatusChanged, const FString& /*Text*/);
+DECLARE_MULTICAST_DELEGATE(FBlendkitCollectionChanged);
 
 UCLASS(BlueprintType)
 class UBlendkitBridge : public UObject
@@ -310,6 +311,24 @@ public:
 
 	UPROPERTY(BlueprintAssignable, Category = "Blendkit")
 	FBlendkitTextAction OnBlenderDetectRequested;
+
+	/** Collection the Collections tab shows the assets of; empty lists collections. Slate sets it. */
+	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
+	FString OpenCollectionId;
+
+	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
+	FString OpenCollectionName;
+
+	/** Open a collection's assets, or go back to the list with an empty id; the asset bar searches again. */
+	void SetOpenCollection(const FString& Id, const FString& Name)
+	{
+		OpenCollectionId = Id;
+		OpenCollectionName = Name;
+		OnCollectionChanged.Broadcast();
+	}
+
+	// Slate -> Slate: a tile opened a collection, the asset bar resets its search.
+	FBlendkitCollectionChanged OnCollectionChanged;
 
 	// Python -> Slate (Slate binds in C++).
 	FBlendkitResultsChanged OnResultsChanged;

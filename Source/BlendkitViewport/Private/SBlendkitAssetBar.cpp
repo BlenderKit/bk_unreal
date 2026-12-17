@@ -61,6 +61,7 @@ namespace
 		if (Type == TEXT("scene")) return LOCTEXT("TypeScenes", "Scenes");
 		if (Type == TEXT("hdr")) return LOCTEXT("TypeHdris", "HDRIs");
 		if (Type == TEXT("printable")) return LOCTEXT("TypePrintables", "Printables");
+		if (Type == TEXT("collection")) return LOCTEXT("TypeCollections", "Collections");
 		return FText::FromString(Type);
 	}
 
@@ -418,6 +419,7 @@ public:
 						[
 							SNew(SButton)
 							.ButtonStyle(FCoreStyle::Get(), "NoBorder")
+							.Visibility_Lambda([this]() { return IsCollection() ? EVisibility::Collapsed : EVisibility::Visible; })
 							.ToolTipText(LOCTEXT("BookmarkTip", "Toggle bookmark"))
 							.OnClicked(this, &SBlendkitAssetTile::OnBookmarkClicked)
 							[
@@ -449,6 +451,10 @@ public:
 	{
 		if (Event.GetEffectingButton() == EKeys::LeftMouseButton)
 		{
+			if (IsCollection())
+			{
+				return FReply::Handled();  // opened on release; collections are not dragged
+			}
 			return FReply::Handled().DetectDrag(SharedThis(this), EKeys::LeftMouseButton);
 		}
 		if (Event.GetEffectingButton() == EKeys::RightMouseButton)
@@ -475,6 +481,10 @@ public:
 
 	virtual FReply OnMouseButtonDoubleClick(const FGeometry&, const FPointerEvent&) override
 	{
+		if (IsCollection())
+		{
+			return FReply::Handled();  // the first click already opened it
+		}
 		if (Item.IsValid())
 		{
 			OpenDetailWindow();
@@ -484,6 +494,10 @@ public:
 
 	virtual FReply OnMouseButtonUp(const FGeometry&, const FPointerEvent& Event) override
 	{
+		if (IsCollection())
+		{
+			return OnCollectionMouseUp(Event);
+		}
 		if (Event.GetEffectingButton() == EKeys::RightMouseButton && Item.IsValid())
 		{
 			FMenuBuilder Menu(/*bShouldCloseWindowAfterMenuSelection*/ true, nullptr);
@@ -567,6 +581,56 @@ public:
 		return FReply::Unhandled();
 	}
 
+	bool IsCollection() const
+	{
+		return Item.IsValid() && Item->AssetType == TEXT("collection");
+	}
+
+	void OpenCollection()
+	{
+		if (UBlendkitBridge* Bridge = UBlendkitBridge::Get(); Bridge && Item.IsValid())
+		{
+			Bridge->SetOpenCollection(Item->AssetId, Item->Name);
+		}
+	}
+
+	FReply OnCollectionMouseUp(const FPointerEvent& Event)
+	{
+		if (Event.GetEffectingButton() == EKeys::LeftMouseButton)
+		{
+			OpenCollection();
+			return FReply::Handled();
+		}
+		if (Event.GetEffectingButton() != EKeys::RightMouseButton)
+		{
+			return FReply::Unhandled();
+		}
+		FMenuBuilder Menu(/*bShouldCloseWindowAfterMenuSelection*/ true, nullptr);
+		Menu.AddMenuEntry(
+			LOCTEXT("OpenCollection", "Open collection"),
+			LOCTEXT("OpenCollectionTip", "Show the assets of this collection"),
+			FSlateIcon(),
+			FUIAction(FExecuteAction::CreateSP(this, &SBlendkitAssetTile::OpenCollection)));
+		const FString AssetId = Item->AssetId;
+		Menu.AddMenuEntry(
+			LOCTEXT("OpenCollectionWebsite", "Open on blendkit.com"),
+			FText::GetEmpty(), FSlateIcon(),
+			FUIAction(FExecuteAction::CreateLambda([AssetId]()
+			{
+				if (UBlendkitBridge* Bridge = UBlendkitBridge::Get())
+				{
+					Bridge->OnAssetActivated.Broadcast(AssetId);
+				}
+			})));
+		FWidgetPath WidgetPath;
+		FSlateApplication::Get().GeneratePathToWidgetUnchecked(SharedThis(this), WidgetPath);
+		FSlateApplication::Get().PushMenu(
+			SharedThis(this), WidgetPath, Menu.MakeWidget(),
+			Event.GetScreenSpacePosition(),
+			FPopupTransitionEffect(FPopupTransitionEffect::ContextMenu));
+		return FReply::Handled();
+	}
+
 	void OpenDetailWindow()
 	{
 		if (!Item.IsValid())
@@ -626,6 +690,7 @@ void SBlendkitAssetBar::Construct(const FArguments& InArgs)
 		MakeShared<FString>(TEXT("scene")),
 		MakeShared<FString>(TEXT("hdr")),
 		MakeShared<FString>(TEXT("printable")),
+		MakeShared<FString>(TEXT("collection")),
 	};
 	CurrentType = AssetTypes[0];
 	SearchOrders = {
@@ -674,6 +739,12 @@ void SBlendkitAssetBar::Construct(const FArguments& InArgs)
 				if (Type != CurrentType)
 				{
 					CurrentType = Type;
+					if (UBlendkitBridge* Bridge = UBlendkitBridge::Get())
+					{
+						// Leaving or entering the Collections tab starts at its list.
+						Bridge->OpenCollectionId.Empty();
+						Bridge->OpenCollectionName.Empty();
+					}
 					TriggerSearch();
 				}
 				return FReply::Handled();
@@ -883,6 +954,48 @@ void SBlendkitAssetBar::Construct(const FArguments& InArgs)
 				.BorderBackgroundColor(Hex(TEXT("333333")))
 			]
 		]
+		// Open collection: its name and the way back to the list.
+		+ SVerticalBox::Slot()
+		.AutoHeight()
+		.Padding(6.f, 4.f, 6.f, 0.f)
+		[
+			SNew(SHorizontalBox)
+			.Visibility_Lambda([]()
+			{
+				const UBlendkitBridge* Bridge = UBlendkitBridge::Get();
+				return Bridge && !Bridge->OpenCollectionId.IsEmpty() ? EVisibility::Visible : EVisibility::Collapsed;
+			})
+			+ SHorizontalBox::Slot()
+			.AutoWidth()
+			.VAlign(VAlign_Center)
+			[
+				SNew(SButton)
+				.Text(LOCTEXT("BackToCollections", "\u25C0 Collections"))
+				.ToolTipText(LOCTEXT("BackToCollectionsTip", "Back to the list of collections"))
+				.OnClicked_Lambda([]()
+				{
+					if (UBlendkitBridge* Bridge = UBlendkitBridge::Get())
+					{
+						Bridge->SetOpenCollection(FString(), FString());
+					}
+					return FReply::Handled();
+				})
+			]
+			+ SHorizontalBox::Slot()
+			.FillWidth(1.f)
+			.VAlign(VAlign_Center)
+			.Padding(8.f, 0.f, 0.f, 0.f)
+			[
+				SNew(STextBlock)
+				.Font(FCoreStyle::GetDefaultFontStyle("Bold", 9))
+				.ColorAndOpacity(Hex(TEXT("dedede")))
+				.Text_Lambda([]()
+				{
+					const UBlendkitBridge* Bridge = UBlendkitBridge::Get();
+					return FText::FromString(Bridge ? Bridge->OpenCollectionName : FString());
+				})
+			]
+		]
 		// Status line.
 		+ SVerticalBox::Slot()
 		.AutoHeight()
@@ -918,6 +1031,7 @@ void SBlendkitAssetBar::Construct(const FArguments& InArgs)
 		ResultsHandle = Bridge->OnResultsChanged.AddSP(this, &SBlendkitAssetBar::RebuildItems);
 		ThumbHandle = Bridge->OnThumbnailChanged.AddSP(this, &SBlendkitAssetBar::OnThumbnailChanged);
 		StatusHandle = Bridge->OnStatusChanged.AddSP(this, &SBlendkitAssetBar::OnStatusChanged);
+		CollectionHandle = Bridge->OnCollectionChanged.AddSP(this, &SBlendkitAssetBar::OnCollectionChanged);
 		RebuildItems();
 		OnStatusChanged(Bridge->GetStatus());
 	}
@@ -1163,6 +1277,7 @@ SBlendkitAssetBar::~SBlendkitAssetBar()
 		Bridge->OnResultsChanged.Remove(ResultsHandle);
 		Bridge->OnThumbnailChanged.Remove(ThumbHandle);
 		Bridge->OnStatusChanged.Remove(StatusHandle);
+		Bridge->OnCollectionChanged.Remove(CollectionHandle);
 	}
 }
 
@@ -1279,6 +1394,20 @@ void SBlendkitAssetBar::OnStatusChanged(const FString& Text)
 	{
 		StatusText->SetText(FText::FromString(Text));
 	}
+}
+
+void SBlendkitAssetBar::OnCollectionChanged()
+{
+	// Opening a collection (or going back to the list) starts a fresh search.
+	if (SearchBox.IsValid())
+	{
+		SearchBox->SetText(FText::GetEmpty());
+	}
+	if (TileView.IsValid())
+	{
+		TileView->ScrollToTop();
+	}
+	TriggerSearch();
 }
 
 void SBlendkitAssetBar::OpenSettings()

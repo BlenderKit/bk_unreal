@@ -143,6 +143,9 @@ These work like the Blender add-on and share its account:
 - **Bookmarks.** When logged in, the asset bar's bookmarks are your account's,
   the same as in Blender and Maya; toggling one updates the account. Logged out,
   bookmarks stay local, as before.
+- **Collections.** The asset bar's **Collections** tab lists asset collections
+  (all, your own with *My assets only*, or bookmarked with *Bookmarked only*).
+  Click one to browse and place its assets; **◀ Collections** goes back.
 - **Assets in the level.** Placed USD stage actors and HDRI Sky Lights are tagged
   with the asset's ids, type and resolution (`blendkit`,
   `blendkit_asset_base_id:…`, `blendkit_asset_id:…`, `blendkit_asset_type:…`,

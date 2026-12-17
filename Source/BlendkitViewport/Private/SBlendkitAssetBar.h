@@ -50,6 +50,7 @@ private:
 	void RebuildItems();
 	void OnThumbnailChanged(const FString& AssetId, const FString& Path);
 	void OnStatusChanged(const FString& Text);
+	void OnCollectionChanged();
 
 	TSharedRef<class ITableRow> OnGenerateTile(TSharedPtr<FBlendkitTileItem> Item, const TSharedRef<STableViewBase>& Owner);
 	void OnSearchCommitted(const FText& Text, ETextCommit::Type CommitType);
@@ -84,6 +85,7 @@ private:
 	FDelegateHandle ResultsHandle;
 	FDelegateHandle ThumbHandle;
 	FDelegateHandle StatusHandle;
+	FDelegateHandle CollectionHandle;
 
 	// Last DPI/layout scale seen; a change (e.g. maximize/restore) forces the
 	// tile grid to re-measure so text/thumbnails don't render at a stale scale.
