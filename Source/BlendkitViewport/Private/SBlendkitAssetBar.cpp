@@ -38,6 +38,12 @@ namespace
 {
 	constexpr float TileWidth = 130.f;
 	constexpr float TileHeight = 152.f;
+	// Curled top-left page corner of collection tiles, as in the Blender add-on:
+	// its side (share of the thumbnail) and where the item count sits on the flap.
+	constexpr float CollectionCornerSize = 0.46f;
+	constexpr float CollectionCornerTextX = 0.2f;
+	constexpr float CollectionCornerTextY = 0.21f;
+	constexpr float ThumbSide = TileWidth - 10.f;
 
 	// Same palette as the Maya and Houdini panels, so the add-ons look like one product.
 	FLinearColor Hex(const TCHAR* Value)
@@ -414,6 +420,31 @@ public:
 							})
 						]
 						+ SOverlay::Slot()
+						.HAlign(HAlign_Left)
+						.VAlign(VAlign_Top)
+						[
+							MakeCollectionCorner()
+						]
+						+ SOverlay::Slot()
+						.HAlign(HAlign_Center)
+						.VAlign(VAlign_Bottom)
+						.Padding(0.f, 0.f, 0.f, 4.f)
+						[
+							SNew(SBorder)
+							.Visibility_Lambda([this]()
+							{
+								return (ShowsCollectionCorner() && !Item->Price.IsEmpty()) ? EVisibility::HitTestInvisible : EVisibility::Collapsed;
+							})
+							.BorderImage(CollectionPriceBrush())
+							.Padding(FMargin(6.f, 1.f))
+							[
+								SNew(STextBlock)
+								.Text_Lambda([this]() { return FText::FromString(Item.IsValid() ? Item->Price : FString()); })
+								.ColorAndOpacity(FLinearColor::White)
+								.Font(FCoreStyle::GetDefaultFontStyle("Bold", 8))
+							]
+						]
+						+ SOverlay::Slot()
 						.HAlign(HAlign_Right)
 						.VAlign(VAlign_Top)
 						[
@@ -584,6 +615,67 @@ public:
 	bool IsCollection() const
 	{
 		return Item.IsValid() && Item->AssetType == TEXT("collection");
+	}
+
+	/** As in Blender, the corner shows once the cover is in. */
+	bool ShowsCollectionCorner() const
+	{
+		return IsCollection() && Item->Brush.IsValid();
+	}
+
+	static const FSlateBrush* CollectionPriceBrush()
+	{
+		static const FSlateRoundedBoxBrush Brush(Hex(TEXT("9620d1")), 9.f);
+		return &Brush;
+	}
+
+	static const FSlateBrush* CollectionCornerBrush()
+	{
+		static TSharedPtr<FSlateBrush> Brush;
+		if (!Brush.IsValid())
+		{
+			const TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("Blendkit"));
+			if (Plugin.IsValid())
+			{
+				Brush = MakeImageBrush(FPaths::Combine(Plugin->GetContentDir(), TEXT("Python/bk_unreal/data/icons/collection_corner.png")));
+			}
+		}
+		return Brush.Get();
+	}
+
+	/** The curled top-left corner with the collection's item count on the flap. */
+	TSharedRef<SWidget> MakeCollectionCorner()
+	{
+		const float Side = ThumbSide * CollectionCornerSize;
+		const float TextBox = Side * 0.4f;
+		return SNew(SBox)
+			.WidthOverride(Side)
+			.HeightOverride(Side)
+			.Visibility_Lambda([this]() { return ShowsCollectionCorner() ? EVisibility::HitTestInvisible : EVisibility::Collapsed; })
+			[
+				SNew(SOverlay)
+				+ SOverlay::Slot()
+				[
+					SNew(SImage).Image(CollectionCornerBrush())
+				]
+				+ SOverlay::Slot()
+				.HAlign(HAlign_Left)
+				.VAlign(VAlign_Top)
+				.Padding(Side * CollectionCornerTextX - TextBox / 2.f, Side * CollectionCornerTextY - TextBox / 2.f, 0.f, 0.f)
+				[
+					SNew(SBox)
+					.WidthOverride(TextBox)
+					.HeightOverride(TextBox)
+					.HAlign(HAlign_Center)
+					.VAlign(VAlign_Center)
+					[
+						SNew(STextBlock)
+						.Text_Lambda([this]() { return FText::FromString(FString::FromInt(Item.IsValid() ? Item->ItemCount : 0)); })
+						.ColorAndOpacity(FLinearColor::White)
+						.Font(FCoreStyle::GetDefaultFontStyle("Bold", 8))
+					]
+				]
+			];
 	}
 
 	void OpenCollection()
@@ -1340,6 +1432,7 @@ void SBlendkitAssetBar::RebuildItems()
 			Tile->Rating = Src.Rating;
 			Tile->DownloadCount = Src.DownloadCount;
 			Tile->Tags = Src.Tags;
+			Tile->ItemCount = Src.ItemCount;
 			if (!Tile->Brush.IsValid() && !Src.ThumbnailPath.IsEmpty())
 			{
 				Tile->ThumbnailPath = Src.ThumbnailPath;

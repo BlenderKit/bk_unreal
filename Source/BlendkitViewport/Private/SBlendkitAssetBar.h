@@ -33,6 +33,7 @@ struct FBlendkitTileItem
 	FString Rating;
 	FString DownloadCount;
 	FString Tags;
+	int32 ItemCount = 0;
 };
 
 class SBlendkitAssetBar : public SCompoundWidget

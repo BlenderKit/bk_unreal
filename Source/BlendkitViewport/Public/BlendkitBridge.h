@@ -66,6 +66,10 @@ struct FBlendkitAssetItem
 
 	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
 	FString Tags;
+
+	/** Number of assets in a collection (collection tiles only). */
+	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
+	int32 ItemCount = 0;
 };
 
 USTRUCT(BlueprintType)

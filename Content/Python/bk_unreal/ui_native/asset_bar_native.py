@@ -116,7 +116,7 @@ def _make_collection_item(collection: dict[str, Any]):
     uuid = collection["id"]
     return unreal.BlendkitAssetItem(
         asset_id=uuid,
-        name=f"{collection['name']} ({collection.get('itemCount', 0)})",
+        name=collection["name"],
         asset_type=bk_collections.ASSET_TYPE,
         can_download=True,
         bookmarked=False,
@@ -129,6 +129,7 @@ def _make_collection_item(collection: dict[str, Any]):
         rating="",
         download_count="",
         tags="",
+        item_count=int(collection.get("itemCount") or 0),
     )
 
 

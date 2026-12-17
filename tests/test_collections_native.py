@@ -98,7 +98,8 @@ def test_collections_tab_lists_collections(native):
     items = native.results[-1]
     assert [item.asset_id for item in items] == ["u1", "u2"]
     assert items[0].asset_type == "collection"
-    assert items[0].name == "Sofas (3)"
+    assert items[0].name == "Sofas"
+    assert items[0].item_count == 3
     assert items[0].author_name == ""
     assert "by Ann" in items[0].description
     assert native.statuses[-1] == "2 collections"
