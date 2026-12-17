@@ -18,6 +18,7 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
+from .. import _version
 from ..core import global_vars
 
 log = logging.getLogger(__name__)
@@ -32,7 +33,7 @@ def api_v1() -> str:
 
 
 _DEFAULT_HEADERS = {
-    "User-Agent": "Blendkit-Unreal/0.1",
+    "User-Agent": f"Blendkit-Unreal/{_version.get_api_version()}",
     "Accept": "application/json",
 }
 

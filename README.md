@@ -14,14 +14,12 @@
 
 </div>
 
-> **Status:** early scaffold / **pre-alpha**. This repository is a fresh port of
-> the Blendkit Blender add-on and the [Maya plugin (`bk_maya`)](../bk_maya) to
-> Unreal Engine's editor Python API. The plumbing (plugin discovery, menu,
-> native Slate UI, Go-client integration, dev tooling) is in place; the asset
-> bar UI is intentionally minimal and grows from here. Automated releases are
+> **Status:** 1.0. This plugin is a port of the Blendkit Blender add-on and
+> the [Maya plugin (`bk_maya`)](../bk_maya) to Unreal Engine's editor Python
+> API, with a native Slate UI and the Go client. Automated releases are
 > published to [GitHub Releases](https://github.com/BlenderKit/bk_unreal/releases):
-> every merge to `main` produces a rolling **Alpha** prerelease, and `master`
-> (or the manual *Run workflow* button) produces a regular release with Windows
+> every merge to `main` produces an **Alpha** prerelease, and a manual
+> *Run workflow* on `main` produces a stable release, both with Windows
 > x64, macOS ARM64, and Linux x64 ZIPs. Copy the `Blendkit/` folder into your
 > project's `Plugins/` directory and compile the native module for your Unreal
 > Engine version before opening the editor. You can still build
@@ -243,7 +241,7 @@ a graceful shutdown.
 ## Building a distributable
 
 ```powershell
-python dev.py build          # dev channel  -> out/Blendkit-0.1.<stamp>.zip
+python dev.py build          # dev channel  -> out/Blendkit-1.0.<stamp>.zip
 python dev.py build --channel alpha
 python dev.py build --channel stable
 ```
