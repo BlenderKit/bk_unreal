@@ -123,7 +123,7 @@ def read_base_version() -> str:
         for line in fh:
             if line.strip().startswith("BASE_VERSION"):
                 return line.split("=", 1)[1].strip().strip('"').strip("'")
-    return "0.1"
+    return "1.0"
 
 
 def _git_commit() -> str:
