@@ -8,6 +8,7 @@
 #include "Widgets/Input/SCheckBox.h"
 #include "Widgets/Input/SComboBox.h"
 #include "Widgets/Input/SEditableTextBox.h"
+#include "Widgets/Input/SSpinBox.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SScrollBox.h"
 #include "Widgets/Text/STextBlock.h"
@@ -150,6 +151,15 @@ void SBlendkitSettings::Construct(const FArguments& InArgs)
 			]
 			+ SVerticalBox::Slot().AutoHeight()
 			[
+				SettingsRow(LOCTEXT("ThumbnailSize", "Thumbnail size (px)"),
+					SAssignNew(ThumbnailSize, SSpinBox<int32>)
+					.MinValue(48)
+					.MaxValue(256)
+					.Delta(8)
+					.Value(FMath::Clamp(Settings.ThumbnailSize, 48, 256)))
+			]
+			+ SVerticalBox::Slot().AutoHeight()
+			[
 				SettingsRow(LOCTEXT("BlenderExecutable", "Blender executable"),
 					SNew(SHorizontalBox)
 					+ SHorizontalBox::Slot().FillWidth(1.f)
@@ -259,6 +269,7 @@ FReply SBlendkitSettings::Save()
 	Settings.GlobalDir = DataDirectory->GetText().ToString();
 	Settings.BlenderExecutable = BlenderExecutable->GetText().ToString();
 	Settings.Resolution = *Resolution;
+	Settings.ThumbnailSize = ThumbnailSize->GetValue();
 	Settings.bVerifySsl = VerifySsl->IsChecked();
 	Settings.bSendUsageData = SendUsageData->IsChecked();
 	Settings.bShowOnStart = ShowOnStart->IsChecked();

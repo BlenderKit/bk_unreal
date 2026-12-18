@@ -105,6 +105,10 @@ struct FBlendkitSettings
 	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
 	bool bShowOnStart = false;
 
+	/** Asset bar thumbnail size in pixels (48-256), as in the Maya and Houdini add-ons. */
+	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
+	int32 ThumbnailSize = 128;
+
 	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
 	bool bLoggedIn = false;
 
@@ -237,6 +241,7 @@ DECLARE_MULTICAST_DELEGATE(FBlendkitResultsChanged);
 DECLARE_MULTICAST_DELEGATE_TwoParams(FBlendkitThumbnailChanged, const FString& /*AssetId*/, const FString& /*Path*/);
 DECLARE_MULTICAST_DELEGATE_OneParam(FBlendkitStatusChanged, const FString& /*Text*/);
 DECLARE_MULTICAST_DELEGATE(FBlendkitCollectionChanged);
+DECLARE_MULTICAST_DELEGATE(FBlendkitSettingsChanged);
 
 UCLASS(BlueprintType)
 class UBlendkitBridge : public UObject
@@ -342,6 +347,7 @@ public:
 	FBlendkitResultsChanged OnResultsChanged;
 	FBlendkitThumbnailChanged OnThumbnailChanged;
 	FBlendkitStatusChanged OnStatusChanged;
+	FBlendkitSettingsChanged OnSettingsChanged;
 
 	const TArray<FBlendkitAssetItem>& GetResults() const { return Results; }
 	const FString& GetStatus() const { return Status; }

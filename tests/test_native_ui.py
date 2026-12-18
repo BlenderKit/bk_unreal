@@ -87,6 +87,7 @@ def _saved(native_settings, **overrides):
         "trusted_ca_certs": "",
         "send_usage_data": True,
         "show_on_start": False,
+        "thumbnail_size": 128,
     }
     values.update(overrides)
     return SimpleNamespace(**values)
@@ -129,6 +130,19 @@ def test_native_settings_save_parity_fields(native_settings):
     reloaded.global_dir = prefs.global_dir
     reloaded._load()
     assert (reloaded.proxy_which, reloaded.show_on_start) == ("CUSTOM", True)
+
+
+@pytest.mark.parametrize(("entered", "saved"), [(192, 192), (8, 48), (999, 256), ("x", 128), (True, 128)])
+def test_native_settings_saves_thumbnail_size(native_settings, entered, saved):
+    """The asset bar thumbnail size is saved in range and published to the bridge."""
+    assert native_settings.snapshots[-1].thumbnail_size == 128
+    settings._on_settings_saved(_saved(native_settings, thumbnail_size=entered))
+    assert native_settings.prefs.thumbnail_size == saved
+    assert native_settings.snapshots[-1].thumbnail_size == saved
+    reloaded = Prefs()
+    reloaded.global_dir = native_settings.prefs.global_dir
+    reloaded._load()
+    assert reloaded.thumbnail_size == saved
 
 
 def test_native_settings_rejects_custom_proxy_without_address(native_settings):

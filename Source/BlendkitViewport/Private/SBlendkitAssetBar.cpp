@@ -36,14 +36,16 @@
 
 namespace
 {
-	constexpr float TileWidth = 130.f;
-	constexpr float TileHeight = 152.f;
+	// Tiles follow the "Thumbnail size" setting: 2 px of frame around the image
+	// and 22 px under it for the name, so the default 128 px gives 130 x 152.
+	constexpr int32 DefaultThumbnailSize = 128;
+	float TileWidthFor(int32 ThumbnailSize) { return FMath::Clamp(ThumbnailSize, 48, 256) + 2.f; }
+	float TileHeightFor(int32 ThumbnailSize) { return TileWidthFor(ThumbnailSize) + 22.f; }
 	// Curled top-left page corner of collection tiles, as in the Blender add-on:
 	// its side (share of the thumbnail) and where the item count sits on the flap.
 	constexpr float CollectionCornerSize = 0.46f;
 	constexpr float CollectionCornerTextX = 0.2f;
 	constexpr float CollectionCornerTextY = 0.21f;
-	constexpr float ThumbSide = TileWidth - 10.f;
 
 	// Same palette as the Maya and Houdini panels, so the add-ons look like one product.
 	FLinearColor Hex(const TCHAR* Value)
@@ -385,11 +387,14 @@ class SBlendkitAssetTile : public SCompoundWidget
 public:
 	SLATE_BEGIN_ARGS(SBlendkitAssetTile) {}
 		SLATE_ARGUMENT(TSharedPtr<FBlendkitTileItem>, Item)
+		SLATE_ARGUMENT_DEFAULT(int32, ThumbnailSize) = DefaultThumbnailSize;
 	SLATE_END_ARGS()
 
 	void Construct(const FArguments& InArgs)
 	{
 		Item = InArgs._Item;
+		TileWidth = TileWidthFor(InArgs._ThumbnailSize);
+		const float TileHeight = TileHeightFor(InArgs._ThumbnailSize);
 
 		ChildSlot
 		[
@@ -657,7 +662,7 @@ public:
 	/** The curled top-left corner with the collection's item count on the flap. */
 	TSharedRef<SWidget> MakeCollectionCorner()
 	{
-		const float Side = ThumbSide * CollectionCornerSize;
+		const float Side = (TileWidth - 10.f) * CollectionCornerSize;
 		const float TextBox = Side * 0.4f;
 		return SNew(SBox)
 			.WidthOverride(Side)
@@ -779,6 +784,7 @@ private:
 	}
 
 	TSharedPtr<FBlendkitTileItem> Item;
+	float TileWidth = TileWidthFor(DefaultThumbnailSize);
 	bool bIgnoreNextClick = false;
 	bool bDragged = false;
 };
@@ -1124,8 +1130,8 @@ void SBlendkitAssetBar::Construct(const FArguments& InArgs)
 			.ListItemsSource(&Items)
 			.OnGenerateTile(this, &SBlendkitAssetBar::OnGenerateTile)
 			.OnTileViewScrolled(this, &SBlendkitAssetBar::OnListScrolled)
-			.ItemWidth(TileWidth)
-			.ItemHeight(TileHeight)
+			.ItemWidth_Lambda([this] { return TileWidthFor(ThumbnailSize); })
+			.ItemHeight_Lambda([this] { return TileHeightFor(ThumbnailSize); })
 			.SelectionMode(ESelectionMode::None)
 			]
 		]
@@ -1137,6 +1143,8 @@ void SBlendkitAssetBar::Construct(const FArguments& InArgs)
 		ThumbHandle = Bridge->OnThumbnailChanged.AddSP(this, &SBlendkitAssetBar::OnThumbnailChanged);
 		StatusHandle = Bridge->OnStatusChanged.AddSP(this, &SBlendkitAssetBar::OnStatusChanged);
 		CollectionHandle = Bridge->OnCollectionChanged.AddSP(this, &SBlendkitAssetBar::OnCollectionChanged);
+		SettingsHandle = Bridge->OnSettingsChanged.AddSP(this, &SBlendkitAssetBar::OnSettingsChanged);
+		ThumbnailSize = Bridge->GetSettings().ThumbnailSize;
 		RebuildItems();
 		OnStatusChanged(Bridge->GetStatus());
 	}
@@ -1383,6 +1391,20 @@ SBlendkitAssetBar::~SBlendkitAssetBar()
 		Bridge->OnThumbnailChanged.Remove(ThumbHandle);
 		Bridge->OnStatusChanged.Remove(StatusHandle);
 		Bridge->OnCollectionChanged.Remove(CollectionHandle);
+		Bridge->OnSettingsChanged.Remove(SettingsHandle);
+	}
+}
+
+void SBlendkitAssetBar::OnSettingsChanged()
+{
+	const UBlendkitBridge* Bridge = UBlendkitBridge::Get();
+	if (Bridge && Bridge->GetSettings().ThumbnailSize != ThumbnailSize)
+	{
+		ThumbnailSize = Bridge->GetSettings().ThumbnailSize;
+		if (TileView.IsValid())
+		{
+			TileView->RebuildList();  // tiles take their size when generated
+		}
 	}
 }
 
@@ -1526,7 +1548,7 @@ TSharedRef<ITableRow> SBlendkitAssetBar::OnGenerateTile(TSharedPtr<FBlendkitTile
 	return SNew(STableRow<TSharedPtr<FBlendkitTileItem>>, Owner)
 		.Padding(0.f)
 		[
-			SNew(SBlendkitAssetTile).Item(Item)
+			SNew(SBlendkitAssetTile).Item(Item).ThumbnailSize(ThumbnailSize)
 		];
 }
 

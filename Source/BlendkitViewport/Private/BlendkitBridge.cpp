@@ -35,6 +35,7 @@ void UBlendkitBridge::OpenSettingsTab()
 void UBlendkitBridge::SetSettings(const FBlendkitSettings& InSettings)
 {
 	Settings = InSettings;
+	OnSettingsChanged.Broadcast();
 }
 
 void UBlendkitBridge::OpenReportWindow(const FBlendkitReportInfo& InInfo)

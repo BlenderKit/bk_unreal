@@ -49,6 +49,7 @@ public:
 
 private:
 	void RebuildItems();
+	void OnSettingsChanged();
 	void OnThumbnailChanged(const FString& AssetId, const FString& Path);
 	void OnStatusChanged(const FString& Text);
 	void OnCollectionChanged();
@@ -87,6 +88,10 @@ private:
 	FDelegateHandle ThumbHandle;
 	FDelegateHandle StatusHandle;
 	FDelegateHandle CollectionHandle;
+	FDelegateHandle SettingsHandle;
+
+	// Thumbnail size from the settings; tiles are sized from it.
+	int32 ThumbnailSize = 128;
 
 	// Last DPI/layout scale seen; a change (e.g. maximize/restore) forces the
 	// tile grid to re-measure so text/thumbnails don't render at a stale scale.

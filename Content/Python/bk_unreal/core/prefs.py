@@ -26,6 +26,28 @@ def _default_global_dir() -> str:
 
 
 RESOLUTIONS: tuple[str, ...] = ("512", "1024", "2048", "4096", "8192", "ORIGINAL")
+# Asset bar thumbnail size in pixels; same range and default as Maya and Houdini.
+THUMBNAIL_SIZE_MIN = 48
+THUMBNAIL_SIZE_MAX = 256
+THUMBNAIL_SIZE_DEFAULT = 128
+
+
+def clamp_thumbnail_size(value: Any) -> int:
+    """Return *value* as a thumbnail size in range, or the default when it is not a number.
+
+    Args:
+        value: A saved or entered size.
+
+    Returns:
+        The size clamped to ``THUMBNAIL_SIZE_MIN``..``THUMBNAIL_SIZE_MAX``.
+    """
+    if isinstance(value, bool):
+        return THUMBNAIL_SIZE_DEFAULT
+    try:
+        size = int(value)
+    except (TypeError, ValueError):
+        return THUMBNAIL_SIZE_DEFAULT
+    return max(THUMBNAIL_SIZE_MIN, min(THUMBNAIL_SIZE_MAX, size))
 
 
 class Prefs:
@@ -43,6 +65,7 @@ class Prefs:
         self.blender_version_cache: dict[str, str] = {}
         self.bookmarks: set[str] = set()
         self.show_on_start: bool = False
+        self.thumbnail_size: int = THUMBNAIL_SIZE_DEFAULT
         # Asset-bar Filters panel state, keyed like ``FBlendkitSearchFilters`` (snake_case).
         self.search_filters: dict[str, Any] = {}
         self._send_usage_data = True
@@ -93,6 +116,7 @@ class Prefs:
         if isinstance(cache, dict):
             self.blender_version_cache = {str(k): str(v) for k, v in cache.items()}
         self.show_on_start = bool(data.get("show_on_start", self.show_on_start))
+        self.thumbnail_size = clamp_thumbnail_size(data.get("thumbnail_size", self.thumbnail_size))
         filters = data.get("search_filters")
         if isinstance(filters, dict):
             self.search_filters = dict(filters)
@@ -141,6 +165,7 @@ class Prefs:
                         "blender_version_cache": self.blender_version_cache,
                         "bookmarks": sorted(self.bookmarks),
                         "show_on_start": self.show_on_start,
+                        "thumbnail_size": self.thumbnail_size,
                         "search_filters": self.search_filters,
                         "global_dir": self._global_dir,
                     },
