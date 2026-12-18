@@ -160,3 +160,43 @@ def test_material_cache_lives_under_materials(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(download.prefs.prefs, "global_dir_resolved", lambda: str(tmp_path))
     path = download.model_cache_dir({"assetType": "material", "name": "Mud", "id": "abc"}, "ORIGINAL")
     assert path.startswith(str(tmp_path / "materials"))
+
+
+def _fake_controller(monkeypatch):
+    started = []
+
+    class FakeController:
+        def __init__(self, **kwargs):
+            started.append(kwargs)
+
+        def start(self):
+            started[-1]["started"] = True
+
+    from bk_unreal.core import download
+
+    monkeypatch.setattr(download, "DownloadController", FakeController)
+    monkeypatch.setattr(placement, "_active_state", placement._State({}, "", (0, 0, 0), (0, 0, 0)))
+    return started
+
+
+def test_click_places_model_at_the_world_origin(monkeypatch) -> None:
+    started = _fake_controller(monkeypatch)
+    asset = {"assetType": "model", "name": "Car"}
+
+    assert placement.place_at_origin(asset) is not None
+
+    (job,) = started
+    assert job["asset_data"] is asset
+    assert job["drop_location"] == (0.0, 0.0, 0.0)
+    assert job["drop_normal"] == (0.0, 0.0, 1.0)
+    assert job["drop_rotation_z"] == 0.0
+    assert job["drop_pivot_offset"] == placement._asset_bbox_with_pivot(asset)[2]
+    assert job["started"]
+
+
+def test_click_on_material_or_during_a_drag_places_nothing(monkeypatch) -> None:
+    started = _fake_controller(monkeypatch)
+    assert placement.place_at_origin({"assetType": "material"}) is None
+    placement._active_state.active = True
+    assert placement.place_at_origin({"assetType": "model"}) is None
+    assert started == []

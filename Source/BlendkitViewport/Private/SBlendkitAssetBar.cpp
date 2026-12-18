@@ -486,6 +486,7 @@ public:
 			{
 				return FReply::Handled();  // opened on release; collections are not dragged
 			}
+			bDragged = false;
 			return FReply::Handled().DetectDrag(SharedThis(this), EKeys::LeftMouseButton);
 		}
 		if (Event.GetEffectingButton() == EKeys::RightMouseButton)
@@ -497,6 +498,7 @@ public:
 
 	virtual FReply OnDragDetected(const FGeometry&, const FPointerEvent&) override
 	{
+		bDragged = true;
 		if (Item.IsValid())
 		{
 			if (UBlendkitBridge* Bridge = UBlendkitBridge::Get())
@@ -512,14 +514,9 @@ public:
 
 	virtual FReply OnMouseButtonDoubleClick(const FGeometry&, const FPointerEvent&) override
 	{
-		if (IsCollection())
-		{
-			return FReply::Handled();  // the first click already opened it
-		}
-		if (Item.IsValid())
-		{
-			OpenDetailWindow();
-		}
+		// The first click already opened the collection or placed the asset;
+		// the release of this second click must not place it again.
+		bIgnoreNextClick = !IsCollection();
 		return FReply::Handled();
 	}
 
@@ -528,6 +525,20 @@ public:
 		if (IsCollection())
 		{
 			return OnCollectionMouseUp(Event);
+		}
+		if (Event.GetEffectingButton() == EKeys::LeftMouseButton && Item.IsValid())
+		{
+			// A plain click (no drag) places the asset at the world origin, as in Blender.
+			if (bIgnoreNextClick || bDragged)
+			{
+				bIgnoreNextClick = false;
+				bDragged = false;
+			}
+			else if (UBlendkitBridge* Bridge = UBlendkitBridge::Get())
+			{
+				Bridge->OnAssetClicked.Broadcast(Item->AssetId);
+			}
+			return FReply::Handled();
 		}
 		if (Event.GetEffectingButton() == EKeys::RightMouseButton && Item.IsValid())
 		{
@@ -768,6 +779,8 @@ private:
 	}
 
 	TSharedPtr<FBlendkitTileItem> Item;
+	bool bIgnoreNextClick = false;
+	bool bDragged = false;
 };
 
 // ---------------------------------------------------------------------------

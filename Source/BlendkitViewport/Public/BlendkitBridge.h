@@ -291,6 +291,10 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "Blendkit")
 	FBlendkitAssetAction OnAssetActivated;
 
+	/** A plain click on an asset tile (no drag): place it at the world origin. */
+	UPROPERTY(BlueprintAssignable, Category = "Blendkit")
+	FBlendkitAssetAction OnAssetClicked;
+
 	UPROPERTY(BlueprintAssignable, Category = "Blendkit")
 	FBlendkitAssetAction OnBookmarkToggled;
 

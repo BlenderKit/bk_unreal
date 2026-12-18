@@ -88,6 +88,7 @@ void UBlendkitBridge::AddReferencedObjects(UObject* InThis, FReferenceCollector&
 	CollectDelegate(This->OnSearchRequested);
 	CollectDelegate(This->OnAssetDragStarted);
 	CollectDelegate(This->OnAssetActivated);
+	CollectDelegate(This->OnAssetClicked);
 	CollectDelegate(This->OnBookmarkToggled);
 	CollectDelegate(This->OnLoadMoreRequested);
 	CollectDelegate(This->OnSettingsRequested);

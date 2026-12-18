@@ -461,6 +461,17 @@ def _on_drag(asset_id: str) -> None:
         log.debug("native asset bar: start_drag failed", exc_info=True)
 
 
+def _on_clicked(asset_id: str) -> None:
+    """Plain click on an asset tile: place it at the world origin (game thread)."""
+    asset = _assets.get(asset_id)
+    if asset is None or asset.get("assetType") == bk_collections.ASSET_TYPE:
+        return
+    try:
+        placement.place_at_origin(asset)
+    except Exception:
+        log.exception("native asset bar: placing %s at the origin failed", asset_id)
+
+
 def _on_activated(asset_id: str) -> None:
     """Double-click / "Open on website" (game thread)."""
     import webbrowser
@@ -518,6 +529,7 @@ def install() -> None:
             (bridge.on_search_requested, _on_search),
             (bridge.on_asset_drag_started, _on_drag),
             (bridge.on_asset_activated, _on_activated),
+            (bridge.on_asset_clicked, _on_clicked),
             (bridge.on_bookmark_toggled, _on_bookmark_toggled),
             (bridge.on_load_more_requested, _on_load_more),
         ]
