@@ -19,6 +19,10 @@ def test_import_stage_matches_preview_yaw_and_identity_scale(tmp_path, monkeypat
         def set_render_context(self, context: str) -> None:
             spawned["render_context"] = context
 
+        def set_nanite_triangle_threshold(self, value: int) -> None:
+            spawned["nanite_threshold"] = value
+            spawned["nanite_before_layer"] = "root_layer" not in spawned
+
         def set_root_layer(self, path: str) -> None:
             spawned["root_layer"] = path
 
@@ -49,6 +53,9 @@ def test_import_stage_matches_preview_yaw_and_identity_scale(tmp_path, monkeypat
     assert isinstance(actor, Actor)
     assert spawned["root_layer"] == str(stage_path)
     assert spawned["render_context"] == "mtlx"
+    # Nanite stays off, so a merged high-poly asset never shows its fallback mesh.
+    assert spawned["nanite_threshold"] == 2**31 - 1
+    assert spawned["nanite_before_layer"]
     assert spawned["location"] == (10.0, 20.0, 30.0)
     assert spawned["rotator"] == (0.0, 0.0, 225.0)
     assert spawned["scale"] == (1.0, 1.0, 1.0)

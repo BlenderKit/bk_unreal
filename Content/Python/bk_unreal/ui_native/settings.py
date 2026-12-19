@@ -8,7 +8,7 @@ from collections.abc import Callable
 from typing import Any
 
 from ..core import auth, blender_runner, editor_thread
-from ..core.prefs import RESOLUTIONS, prefs
+from ..core.prefs import RESOLUTIONS, clamp_thumbnail_size, prefs
 
 log = logging.getLogger(__name__)
 _installed = False
@@ -76,6 +76,7 @@ def _network_state() -> dict[str, Any]:
         "trusted_ca_certs": prefs.trusted_ca_certs,
         "send_usage_data": prefs.send_usage_data,
         "show_on_start": prefs.show_on_start,
+        "thumbnail_size": prefs.thumbnail_size,
     }
 
 
@@ -117,6 +118,7 @@ def _on_settings_saved(settings: Any) -> None:
     prefs.trusted_ca_certs = settings.trusted_ca_certs.strip()
     prefs.send_usage_data = bool(settings.send_usage_data)
     prefs.show_on_start = bool(settings.show_on_start)
+    prefs.thumbnail_size = clamp_thumbnail_size(settings.thumbnail_size)
     prefs.global_dir = settings.global_dir.strip()
     prefs.ssl_verification = bool(settings.verify_ssl)
     prefs.resolution = settings.resolution

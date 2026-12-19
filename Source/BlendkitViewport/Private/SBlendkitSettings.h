@@ -6,6 +6,7 @@
 class SCheckBox;
 class SEditableTextBox;
 template <typename OptionType> class SComboBox;
+template <typename NumericType> class SSpinBox;
 
 class SBlendkitSettings : public SCompoundWidget
 {
@@ -28,6 +29,7 @@ private:
 	TSharedPtr<SCheckBox> VerifySsl;
 	TSharedPtr<SCheckBox> SendUsageData;
 	TSharedPtr<SCheckBox> ShowOnStart;
+	TSharedPtr<SSpinBox<int32>> ThumbnailSize;
 	TSharedPtr<SEditableTextBox> ProxyAddress;
 	TSharedPtr<SEditableTextBox> TrustedCaCerts;
 	using FProxyOption = TPair<FString, FText>;

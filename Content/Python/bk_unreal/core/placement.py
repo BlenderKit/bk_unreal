@@ -594,3 +594,33 @@ def start_drag(asset_data: dict[str, Any], thumb_path: str) -> None:
         editor_thread.run_on_editor_thread(_start)
     except Exception:
         _start()
+
+
+def place_at_origin(asset_data: dict[str, Any]) -> Any:
+    """A plain click on a tile: import the asset at the world origin, as in Blender.
+
+    Models and scenes land with their bottom centre at (0, 0, 0); HDRIs need no
+    location. Materials need a target mesh, so they must be dragged instead.
+    Returns the started download controller, or None.
+    """
+    if is_material_asset(asset_data):
+        log.warning("Drag the material onto a mesh to assign it.")
+        return None
+    if _active_state.active:
+        log.info("Click ignored: a placement is in progress.")
+        return None
+    from . import download
+
+    _bbox_min, _bbox_max, pivot_offset = _asset_bbox_with_pivot(asset_data)
+    name = asset_data.get("name", "?")
+    log.info("Click: placing %s at the world origin.", name)
+    controller = download.DownloadController(
+        asset_data=asset_data,
+        drop_location=(0.0, 0.0, 0.0),
+        drop_normal=(0.0, 0.0, 1.0),
+        drop_rotation_z=0.0,
+        drop_pivot_offset=pivot_offset,
+        finished_callback=lambda ok, status: log.info("Origin placement of %s: %s", name, status),
+    )
+    controller.start()
+    return controller

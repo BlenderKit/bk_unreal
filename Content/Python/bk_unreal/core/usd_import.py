@@ -30,6 +30,26 @@ _USD_BASIS_PITCH_DEG = 0.0  # rotation around Y (unreal.Rotator's "pitch")
 _USD_BASIS_YAW_DEG = 180.0  # extra rotation around Z, on top of the live placement yaw
 _USD_BASIS_ROLL_DEG = 0.0  # rotation around X (unreal.Rotator's "roll")
 
+# The stage actor merges an asset into one static mesh and enables Nanite above
+# 1M triangles. Where Nanite does not render, Unreal draws its fallback mesh
+# (8k triangles for a 2M-triangle car), so BlendKit assets stay regular meshes.
+NANITE_TRIANGLE_THRESHOLD = 2**31 - 1
+
+
+def disable_nanite(actor: Any) -> None:
+    """Keep the meshes a stage actor generates out of Nanite; call before setting the root layer.
+
+    Args:
+        actor: The ``UsdStageActor``.
+    """
+    try:
+        if hasattr(actor, "set_nanite_triangle_threshold"):
+            actor.set_nanite_triangle_threshold(NANITE_TRIANGLE_THRESHOLD)
+        else:
+            actor.set_editor_property("nanite_triangle_threshold", NANITE_TRIANGLE_THRESHOLD)
+    except Exception:
+        log.warning("Could not turn off Nanite on %s", actor, exc_info=True)
+
 
 def _pivot_corrected_location(
     location: tuple[float, float, float],
@@ -100,6 +120,7 @@ def import_stage(
         raise RuntimeError("Unreal failed to spawn a UsdStageActor.")
 
     actor.set_render_context("mtlx")
+    disable_nanite(actor)
     if hasattr(actor, "set_root_layer"):
         actor.set_root_layer(usda_path)
     else:

@@ -33,6 +33,7 @@ struct FBlendkitTileItem
 	FString Rating;
 	FString DownloadCount;
 	FString Tags;
+	int32 ItemCount = 0;
 };
 
 class SBlendkitAssetBar : public SCompoundWidget
@@ -48,8 +49,10 @@ public:
 
 private:
 	void RebuildItems();
+	void OnSettingsChanged();
 	void OnThumbnailChanged(const FString& AssetId, const FString& Path);
 	void OnStatusChanged(const FString& Text);
+	void OnCollectionChanged();
 
 	TSharedRef<class ITableRow> OnGenerateTile(TSharedPtr<FBlendkitTileItem> Item, const TSharedRef<STableViewBase>& Owner);
 	void OnSearchCommitted(const FText& Text, ETextCommit::Type CommitType);
@@ -84,6 +87,11 @@ private:
 	FDelegateHandle ResultsHandle;
 	FDelegateHandle ThumbHandle;
 	FDelegateHandle StatusHandle;
+	FDelegateHandle CollectionHandle;
+	FDelegateHandle SettingsHandle;
+
+	// Thumbnail size from the settings; tiles are sized from it.
+	int32 ThumbnailSize = 128;
 
 	// Last DPI/layout scale seen; a change (e.g. maximize/restore) forces the
 	// tile grid to re-measure so text/thumbnails don't render at a stale scale.
