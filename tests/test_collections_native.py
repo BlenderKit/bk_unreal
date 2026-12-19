@@ -148,3 +148,65 @@ def test_collection_activation_opens_its_web_page(native, monkeypatch):
     asset_bar_native._on_search("", "collection")
     asset_bar_native._on_activated("u1")
     assert opened == [asset_bar_native.bk_collections.page_on_website("u1")]
+
+
+@pytest.fixture
+def checklist(native, monkeypatch):
+    """The "Add to collection" checklist; jobs run when ``run`` is called."""
+    shown, jobs, calls = [], [], []
+    native.bridge.set_collections = lambda asset_id, items, message: shown.append((asset_id, items, message))
+    sys.modules["unreal"].BlendkitCollectionEntry = Item
+    membership = asset_bar_native.bk_membership
+    entries = [{"id": "c1", "title": "Ropes", "count": 2, "contains": True}]
+    monkeypatch.setattr(auth, "is_logged_in", lambda: True)
+    monkeypatch.setattr(asset_bar_native, "_membership_jobs", 0)
+    monkeypatch.setattr(asset_bar_native._membership_pool, "submit", jobs.append)
+    monkeypatch.setattr(membership, "load", lambda asset_id, api_key: entries)
+    monkeypatch.setattr(membership, "set_in_collection", lambda *args: calls.append(args))
+    monkeypatch.setattr(membership, "create", lambda *args: calls.append(args))
+    return SimpleNamespace(shown=shown, jobs=jobs, calls=calls)
+
+
+def test_checklist_shows_the_users_collections(checklist):
+    asset_bar_native._on_collections_requested("a1")
+    checklist.jobs.pop()()
+    ((asset_id, items, message),) = checklist.shown
+    assert (asset_id, message) == ("a1", "")
+    assert (items[0].collection_id, items[0].title, items[0].item_count, items[0].contains) == ("c1", "Ropes", 2, True)
+
+
+def test_checklist_needs_login(checklist, monkeypatch):
+    monkeypatch.setattr(auth, "is_logged_in", lambda: False)
+    asset_bar_native._on_collections_requested("a1")
+    assert checklist.jobs == []
+    assert checklist.shown == [("a1", [], "Log in to add assets to collections.")]
+
+
+def test_checklist_changes_show_once_all_are_saved(checklist):
+    asset_bar_native._on_collection_toggled("a1", "c1", False)
+    asset_bar_native._on_collection_create("a1", "Castle")
+    for job in checklist.jobs:
+        job()
+    assert checklist.calls == [("c1", "a1", False, ""), ("Castle", "a1", "")]
+    assert [message for _, _, message in checklist.shown] == ["Added to Castle"]
+
+
+def test_refused_change_shows_why(checklist, monkeypatch):
+    def refuse(*args):
+        raise asset_bar_native.bk_membership.CollectionError("Too many assets")
+
+    monkeypatch.setattr(asset_bar_native.bk_membership, "set_in_collection", refuse)
+    asset_bar_native._on_collection_toggled("a1", "c1", True)
+    checklist.jobs.pop()()
+    _, items, message = checklist.shown[-1]
+    assert len(items) == 1
+    assert message == "Too many assets"
+
+
+def test_known_collections_show_at_once(checklist, monkeypatch):
+    known = [{"id": "c1", "title": "Ropes", "count": 2, "contains": False}]
+    monkeypatch.setattr(asset_bar_native.bk_membership, "cached", lambda *args: known)
+    asset_bar_native._on_collections_requested("a1")
+    assert [item.contains for item in checklist.shown[0][1]] == [False]
+    checklist.jobs.pop()()
+    assert [item.contains for item in checklist.shown[1][1]] == [True]

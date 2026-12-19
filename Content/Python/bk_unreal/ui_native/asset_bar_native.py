@@ -18,12 +18,14 @@ from __future__ import annotations
 import logging
 import os
 import urllib.parse
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from ..core import asset_collections as bk_collections
 from ..core import bookmarks as bk_bookmarks
 from ..core import client_lib, editor_thread, placement
+from ..core import collection_membership as bk_membership
 from ..core import search as bk_search
 from ..core.prefs import prefs
 
@@ -49,6 +51,9 @@ _listing = False
 # Collection uuid -> downloaded cover path.
 _covers: dict[str, str] = {}
 _cover_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="bk_unreal-collection-cover")
+# One worker, so changes reach the server in the order they were made.
+_membership_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="bk_unreal-membership")
+_membership_jobs = 0
 
 PLACEABLE_TYPES = ("model", "material", "scene", "hdr", "printable")
 """Asset types an open collection's assets are searched in (the asset bar's tabs)."""
@@ -507,6 +512,97 @@ def _on_bookmark_toggled(asset_id: str) -> None:
     _push_results()
 
 
+# ── adding assets to the user's collections ───────────────────────────────────
+
+
+def _membership_job(asset_id: str, change: Callable[[str], str] | None = None) -> None:
+    """Run *change* on the worker thread, then show the user's collections.
+
+    Args:
+        asset_id: Asset the checklist is for.
+        change: Called with the API key; returns the message to show.
+    """
+    global _membership_jobs
+    from ..core import auth
+
+    if not auth.is_logged_in():
+        _show_collections(asset_id, [], "Log in to add assets to collections.")
+        return
+    api_key = auth.get_api_key()
+    _membership_jobs += 1
+
+    def _worker() -> None:
+        entries: list[dict[str, Any]] = []
+        message = ""
+        try:
+            if change is not None:
+                message = change(api_key)
+        except bk_membership.CollectionError as exc:
+            message = str(exc)
+        try:
+            entries = bk_membership.load(asset_id, api_key)
+            if not entries and not message:
+                message = "You have no collections yet."
+        except bk_membership.CollectionError as exc:
+            message = message or str(exc)
+
+        def _apply() -> None:
+            global _membership_jobs
+            _membership_jobs -= 1
+            if not _membership_jobs:  # else a later change is not in the list yet
+                _show_collections(asset_id, entries, message)
+
+        _run_on_game_thread(_apply)
+
+    _membership_pool.submit(_worker)
+
+
+def _show_collections(asset_id: str, entries: list[dict[str, Any]], message: str) -> None:
+    import unreal
+
+    bridge = _bridge()
+    if bridge is None:
+        return
+    items = [
+        unreal.BlendkitCollectionEntry(
+            collection_id=entry["id"], title=entry["title"], item_count=entry["count"], contains=entry["contains"]
+        )
+        for entry in entries
+    ]
+    bridge.set_collections(asset_id, items, message)
+
+
+def _on_collections_requested(asset_id: str) -> None:
+    """The card or the checklist of an asset opened (game thread)."""
+    from ..core import auth
+
+    if not _membership_jobs and auth.is_logged_in():
+        known = bk_membership.cached(asset_id, auth.get_api_key())
+        if known:  # show it at once, then bring it up to date
+            _show_collections(asset_id, known, "")
+    _membership_job(asset_id)
+
+
+def _on_collection_toggled(asset_id: str, collection_id: str, wanted: bool) -> None:
+    """A collection was ticked or unticked (game thread)."""
+
+    def _change(api_key: str) -> str:
+        bk_membership.set_in_collection(collection_id, asset_id, wanted, api_key)
+        return "Added to the collection" if wanted else "Removed from the collection"
+
+    _membership_job(asset_id, _change)
+
+
+def _on_collection_create(asset_id: str, title: str) -> None:
+    """The user named a new collection for the asset (game thread)."""
+
+    def _change(api_key: str) -> str:
+        bk_membership.create(title, asset_id, api_key)
+        return f"Added to {title}"
+
+    _membership_job(asset_id, _change)
+
+
 # ── public entry point ────────────────────────────────────────────────────────
 
 
@@ -531,6 +627,9 @@ def install() -> None:
             (bridge.on_asset_activated, _on_activated),
             (bridge.on_asset_clicked, _on_clicked),
             (bridge.on_bookmark_toggled, _on_bookmark_toggled),
+            (bridge.on_collections_requested, _on_collections_requested),
+            (bridge.on_collection_toggled, _on_collection_toggled),
+            (bridge.on_collection_create_requested, _on_collection_create),
             (bridge.on_load_more_requested, _on_load_more),
         ]
         for delegate, callback in _bound_delegates:
@@ -560,7 +659,7 @@ def open_native_asset_bar() -> None:
 
 def shutdown() -> None:
     """Unbind native asset events and stop delivering thumbnail callbacks."""
-    global _installed, _loading, _next_url, _active_generation, _bridge_ref, _bound_delegates
+    global _installed, _loading, _next_url, _active_generation, _bridge_ref, _bound_delegates, _membership_jobs
     if not _installed:
         return
     _installed = False
@@ -571,6 +670,7 @@ def shutdown() -> None:
         except Exception:
             pass
     _bound_delegates.clear()
+    _membership_jobs = 0
     _bridge_ref = None
     client_lib.register_thumbnail_callback(None)
     bk_bookmarks.remove_listener(_on_bookmarks_loaded)

@@ -20,6 +20,8 @@
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SCheckBox.h"
 #include "Widgets/Input/SComboBox.h"
+#include "Widgets/Input/SComboButton.h"
+#include "Widgets/Input/SEditableTextBox.h"
 #include "Widgets/Input/SSpinBox.h"
 #include "Widgets/Layout/SExpandableArea.h"
 #include "Widgets/Input/SSearchBox.h"
@@ -125,6 +127,143 @@ namespace
 }
 
 // ---------------------------------------------------------------------------
+// Collections checklist
+// ---------------------------------------------------------------------------
+
+/** The user's collections; ticking one adds the asset to it, unticking removes it. */
+class SBlendkitCollectionPicker : public SCompoundWidget
+{
+public:
+	SLATE_BEGIN_ARGS(SBlendkitCollectionPicker) {}
+		SLATE_ARGUMENT(FString, AssetId)
+	SLATE_END_ARGS()
+
+	void Construct(const FArguments& InArgs)
+	{
+		AssetId = InArgs._AssetId;
+
+		ChildSlot
+		[
+			SNew(SBox)
+			.WidthOverride(280.f)
+			.Padding(8.f)
+			[
+				SNew(SVerticalBox)
+				+ SVerticalBox::Slot()
+				.AutoHeight()
+				[
+					SNew(SBox)
+					.MaxDesiredHeight(320.f)
+					[
+						SAssignNew(Rows, SScrollBox)
+					]
+				]
+				+ SVerticalBox::Slot()
+				.AutoHeight()
+				.Padding(0.f, 8.f, 0.f, 0.f)
+				[
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot()
+					.FillWidth(1.f)
+					[
+						SAssignNew(NewTitle, SEditableTextBox)
+						.HintText(LOCTEXT("NewCollection", "New collection"))
+						.OnTextCommitted_Lambda([this](const FText&, ETextCommit::Type CommitType)
+						{
+							if (CommitType == ETextCommit::OnEnter)
+							{
+								Create();
+							}
+						})
+					]
+					+ SHorizontalBox::Slot()
+					.AutoWidth()
+					.Padding(4.f, 0.f, 0.f, 0.f)
+					[
+						SNew(SButton)
+						.Text(LOCTEXT("CreateCollection", "Create"))
+						.ToolTipText(LOCTEXT("CreateCollectionTip", "Create a private collection with this asset in it"))
+						.OnClicked_Lambda([this]()
+						{
+							Create();
+							return FReply::Handled();
+						})
+					]
+				]
+				+ SVerticalBox::Slot()
+				.AutoHeight()
+				.Padding(0.f, 6.f, 0.f, 0.f)
+				[
+					SAssignNew(MessageText, STextBlock)
+					.Text(LOCTEXT("LoadingCollections", "Loading your collections…"))
+					.AutoWrapText(true)
+				]
+			]
+		];
+
+		if (UBlendkitBridge* Bridge = UBlendkitBridge::Get())
+		{
+			Bridge->OnCollectionsChanged.AddSP(this, &SBlendkitCollectionPicker::OnCollectionsChanged);
+			Bridge->OnCollectionsRequested.Broadcast(AssetId);
+		}
+	}
+
+private:
+	void OnCollectionsChanged(const FString& ForAssetId, const TArray<FBlendkitCollectionEntry>& Entries, const FString& Message)
+	{
+		if (ForAssetId != AssetId)
+		{
+			return;
+		}
+		Rows->ClearChildren();
+		for (const FBlendkitCollectionEntry& Entry : Entries)
+		{
+			const FString CollectionId = Entry.CollectionId;
+			Rows->AddSlot()
+			.Padding(0.f, 2.f)
+			[
+				SNew(SCheckBox)
+				.IsChecked(Entry.bContains ? ECheckBoxState::Checked : ECheckBoxState::Unchecked)
+				.OnCheckStateChanged_Lambda([this, CollectionId](ECheckBoxState State)
+				{
+					MessageText->SetText(LOCTEXT("SavingCollection", "Saving…"));
+					if (UBlendkitBridge* Bridge = UBlendkitBridge::Get())
+					{
+						Bridge->OnCollectionToggled.Broadcast(AssetId, CollectionId, State == ECheckBoxState::Checked);
+					}
+				})
+				[
+					SNew(STextBlock)
+					.Text(FText::FromString(FString::Printf(TEXT("%s  (%d)"), *Entry.Title, Entry.ItemCount)))
+				]
+			];
+		}
+		MessageText->SetText(FText::FromString(Message));
+	}
+
+	void Create()
+	{
+		const FString Title = NewTitle->GetText().ToString().TrimStartAndEnd();
+		if (Title.IsEmpty())
+		{
+			MessageText->SetText(LOCTEXT("NameCollection", "Type a name for the new collection first."));
+			return;
+		}
+		NewTitle->SetText(FText::GetEmpty());
+		MessageText->SetText(LOCTEXT("SavingCollection", "Saving…"));
+		if (UBlendkitBridge* Bridge = UBlendkitBridge::Get())
+		{
+			Bridge->OnCollectionCreateRequested.Broadcast(AssetId, Title);
+		}
+	}
+
+	FString AssetId;
+	TSharedPtr<SScrollBox> Rows;
+	TSharedPtr<SEditableTextBox> NewTitle;
+	TSharedPtr<STextBlock> MessageText;
+};
+
+// ---------------------------------------------------------------------------
 // Asset Detail Dialog
 // ---------------------------------------------------------------------------
 
@@ -140,6 +279,13 @@ public:
 	{
 		Item = InArgs._Item;
 		ParentWindow = InArgs._ParentWindow;
+
+		// Load the user's collections now, so that their checklist opens at once.
+		UBlendkitBridge* CollectionsBridge = UBlendkitBridge::Get();
+		if (CollectionsBridge && Item.IsValid())
+		{
+			CollectionsBridge->OnCollectionsRequested.Broadcast(Item->AssetId);
+		}
 
 		TSharedRef<SVerticalBox> InfoBox = SNew(SVerticalBox);
 
@@ -302,6 +448,21 @@ public:
 							}
 							return FReply::Handled();
 						})
+					]
+					+ SHorizontalBox::Slot()
+					.AutoWidth()
+					.Padding(8.f, 0.f, 0.f, 0.f)
+					[
+						SNew(SComboButton)
+						.OnGetMenuContent_Lambda([this]() -> TSharedRef<SWidget>
+						{
+							return SNew(SBlendkitCollectionPicker).AssetId(Item.IsValid() ? Item->AssetId : FString());
+						})
+						.ButtonContent()
+						[
+							SNew(STextBlock)
+							.Text(LOCTEXT("DetailAddToCollection", "Add to collection"))
+						]
 					]
 					+ SHorizontalBox::Slot()
 					.AutoWidth()
@@ -569,6 +730,14 @@ public:
 						Bridge->OnBookmarkToggled.Broadcast(AssetId);
 					}
 				})));
+
+			Menu.AddSubMenu(
+				LOCTEXT("AddToCollection", "Add to collection"),
+				LOCTEXT("AddToCollectionTip", "Add this asset to your collections, or remove it from them"),
+				FNewMenuDelegate::CreateLambda([AssetId](FMenuBuilder& SubMenu)
+				{
+					SubMenu.AddWidget(SNew(SBlendkitCollectionPicker).AssetId(AssetId), FText::GetEmpty(), /*bNoIndent*/ true);
+				}));
 
 			if (!Item->AuthorName.IsEmpty())
 			{
