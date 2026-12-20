@@ -390,6 +390,7 @@ class DownloadController:
                     actor = usd_import.import_hdri(usd_path, rotation_z=self.drop_rotation_z, **extra)
                 elif self.replace_actor is not None:
                     actor = self.replace_actor
+                    usd_import.disable_nanite(actor)
                     if hasattr(actor, "set_root_layer"):
                         actor.set_root_layer(usd_path)
                     else:

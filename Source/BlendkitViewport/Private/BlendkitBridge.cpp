@@ -35,6 +35,7 @@ void UBlendkitBridge::OpenSettingsTab()
 void UBlendkitBridge::SetSettings(const FBlendkitSettings& InSettings)
 {
 	Settings = InSettings;
+	OnSettingsChanged.Broadcast();
 }
 
 void UBlendkitBridge::OpenReportWindow(const FBlendkitReportInfo& InInfo)
@@ -68,6 +69,11 @@ void UBlendkitBridge::SetStatus(const FString& Text)
 	OnStatusChanged.Broadcast(Text);
 }
 
+void UBlendkitBridge::SetCollections(const FString& AssetId, const TArray<FBlendkitCollectionEntry>& InEntries, const FString& Message)
+{
+	OnCollectionsChanged.Broadcast(AssetId, InEntries, Message);
+}
+
 void UBlendkitBridge::AddReferencedObjects(UObject* InThis, FReferenceCollector& Collector)
 {
 	Super::AddReferencedObjects(InThis, Collector);
@@ -88,7 +94,11 @@ void UBlendkitBridge::AddReferencedObjects(UObject* InThis, FReferenceCollector&
 	CollectDelegate(This->OnSearchRequested);
 	CollectDelegate(This->OnAssetDragStarted);
 	CollectDelegate(This->OnAssetActivated);
+	CollectDelegate(This->OnAssetClicked);
 	CollectDelegate(This->OnBookmarkToggled);
+	CollectDelegate(This->OnCollectionsRequested);
+	CollectDelegate(This->OnCollectionToggled);
+	CollectDelegate(This->OnCollectionCreateRequested);
 	CollectDelegate(This->OnLoadMoreRequested);
 	CollectDelegate(This->OnSettingsRequested);
 	CollectDelegate(This->OnSettingsSaved);

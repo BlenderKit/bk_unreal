@@ -66,6 +66,30 @@ struct FBlendkitAssetItem
 
 	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
 	FString Tags;
+
+	/** Number of assets in a collection (collection tiles only). */
+	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
+	int32 ItemCount = 0;
+};
+
+/** One of the user's collections in the "Add to collection" checklist. */
+USTRUCT(BlueprintType)
+struct FBlendkitCollectionEntry
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
+	FString CollectionId;
+
+	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
+	FString Title;
+
+	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
+	int32 ItemCount = 0;
+
+	/** Whether the asset the checklist is for is in the collection. */
+	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
+	bool bContains = false;
 };
 
 USTRUCT(BlueprintType)
@@ -100,6 +124,10 @@ struct FBlendkitSettings
 
 	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
 	bool bShowOnStart = false;
+
+	/** Asset bar thumbnail size in pixels (48-256), as in the Maya and Houdini add-ons. */
+	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
+	int32 ThumbnailSize = 128;
 
 	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
 	bool bLoggedIn = false;
@@ -224,6 +252,8 @@ struct FBlendkitReportInfo
 // Slate -> Python.
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FBlendkitSearchRequested, const FString&, Query, const FString&, AssetType);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FBlendkitAssetAction, const FString&, AssetId);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FBlendkitMembershipAction, const FString&, AssetId, const FString&, CollectionId, bool, bWanted);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FBlendkitCreateCollectionAction, const FString&, AssetId, const FString&, Title);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FBlendkitSimpleAction);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FBlendkitSettingsAction, const FBlendkitSettings&, Settings);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FBlendkitTextAction, const FString&, Text);
@@ -232,6 +262,9 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FBlendkitTextAction, const FString&,
 DECLARE_MULTICAST_DELEGATE(FBlendkitResultsChanged);
 DECLARE_MULTICAST_DELEGATE_TwoParams(FBlendkitThumbnailChanged, const FString& /*AssetId*/, const FString& /*Path*/);
 DECLARE_MULTICAST_DELEGATE_OneParam(FBlendkitStatusChanged, const FString& /*Text*/);
+DECLARE_MULTICAST_DELEGATE(FBlendkitCollectionChanged);
+DECLARE_MULTICAST_DELEGATE(FBlendkitSettingsChanged);
+DECLARE_MULTICAST_DELEGATE_ThreeParams(FBlendkitCollectionsChanged, const FString& /*AssetId*/, const TArray<FBlendkitCollectionEntry>& /*Entries*/, const FString& /*Message*/);
 
 UCLASS(BlueprintType)
 class UBlendkitBridge : public UObject
@@ -269,6 +302,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Blendkit")
 	void SetStatus(const FString& Text);
 
+	/** Show the user's collections in the checklist of an asset, with a message under them. */
+	UFUNCTION(BlueprintCallable, Category = "Blendkit")
+	void SetCollections(const FString& AssetId, const TArray<FBlendkitCollectionEntry>& InEntries, const FString& Message);
+
 	// Slate -> Python (Python binds via add_callable).
 	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
 	FString SearchOrder;
@@ -286,8 +323,23 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "Blendkit")
 	FBlendkitAssetAction OnAssetActivated;
 
+	/** A plain click on an asset tile (no drag): place it at the world origin. */
+	UPROPERTY(BlueprintAssignable, Category = "Blendkit")
+	FBlendkitAssetAction OnAssetClicked;
+
 	UPROPERTY(BlueprintAssignable, Category = "Blendkit")
 	FBlendkitAssetAction OnBookmarkToggled;
+
+	/** The checklist of an asset opened: load the user's collections. */
+	UPROPERTY(BlueprintAssignable, Category = "Blendkit")
+	FBlendkitAssetAction OnCollectionsRequested;
+
+	/** A collection was ticked (add the asset) or unticked (remove it). */
+	UPROPERTY(BlueprintAssignable, Category = "Blendkit")
+	FBlendkitMembershipAction OnCollectionToggled;
+
+	UPROPERTY(BlueprintAssignable, Category = "Blendkit")
+	FBlendkitCreateCollectionAction OnCollectionCreateRequested;
 
 	// Fired when the grid is scrolled near the end (request the next page).
 	UPROPERTY(BlueprintAssignable, Category = "Blendkit")
@@ -311,10 +363,30 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "Blendkit")
 	FBlendkitTextAction OnBlenderDetectRequested;
 
+	/** Collection the Collections tab shows the assets of; empty lists collections. Slate sets it. */
+	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
+	FString OpenCollectionId;
+
+	UPROPERTY(BlueprintReadWrite, Category = "Blendkit")
+	FString OpenCollectionName;
+
+	/** Open a collection's assets, or go back to the list with an empty id; the asset bar searches again. */
+	void SetOpenCollection(const FString& Id, const FString& Name)
+	{
+		OpenCollectionId = Id;
+		OpenCollectionName = Name;
+		OnCollectionChanged.Broadcast();
+	}
+
+	// Slate -> Slate: a tile opened a collection, the asset bar resets its search.
+	FBlendkitCollectionChanged OnCollectionChanged;
+
 	// Python -> Slate (Slate binds in C++).
 	FBlendkitResultsChanged OnResultsChanged;
 	FBlendkitThumbnailChanged OnThumbnailChanged;
 	FBlendkitStatusChanged OnStatusChanged;
+	FBlendkitSettingsChanged OnSettingsChanged;
+	FBlendkitCollectionsChanged OnCollectionsChanged;
 
 	const TArray<FBlendkitAssetItem>& GetResults() const { return Results; }
 	const FString& GetStatus() const { return Status; }

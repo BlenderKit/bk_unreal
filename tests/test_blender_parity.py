@@ -311,6 +311,7 @@ def test_resolution_change_repoints_actor(monkeypatch, tmp_path) -> None:
     controller._run()
     assert controller.error is None
     actor.set_root_layer.assert_called_once_with("/cache/oak_512.usda")
+    actor.set_nanite_triangle_threshold.assert_called_once_with(2**31 - 1)
 
 
 # ── Stale cached exports ──────────────────────────────────────────────────────
