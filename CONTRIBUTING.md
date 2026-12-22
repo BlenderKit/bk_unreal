@@ -18,7 +18,8 @@ easy to cross-reference.
 - **Never block the editor thread.** Network work runs on the client's poll
   thread; deliver results to Slate with `editor_thread.run_on_editor_thread`.
 - **One version source of truth:** `Content/Python/bk_unreal/_version.py`
-  (`BASE_VERSION`). Everything else is generated at build time.
+  (`BASE_VERSION`), edited only to start a new major line. Each stable release
+  raises the minor version by itself; everything else is generated at build time.
 
 ## Dev setup
 
