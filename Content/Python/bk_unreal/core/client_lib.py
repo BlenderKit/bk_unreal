@@ -15,7 +15,7 @@ This module owns:
   * launching / probing the client process,
   * port discovery,
   * the ``/blender/asset_search`` POST,
-  * the ``/report`` GET poll,
+  * the ``/report`` poll,
     * a task-id → callback registry used by ``ui_native.asset_bar_native`` to deliver search
     results and thumbnail paths back to the GUI thread.
 """
@@ -34,6 +34,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from collections.abc import Callable
@@ -364,6 +365,37 @@ def get_app_id() -> int:
     return _app_id
 
 
+TOKEN_HEADER = "Blendkit-Client-Token"  # noqa: S105
+
+
+def token_paths(port: str | int | None) -> list[str]:
+    """Files in which the Client on *port* may store its token, in the order to try.
+
+    Mirrors ``tokenFilePaths`` in bk_client/client/access_token.go.
+    """
+    if sys.platform == "win32":
+        data_dir = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local")
+        temp_dir = os.environ.get("TEMP")
+    else:
+        data_dir = os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local", "share")
+        temp_dir = os.environ.get("TMPDIR" if sys.platform == "darwin" else "XDG_RUNTIME_DIR")
+    return [os.path.join(d, "blendkit_client", "tokens", str(port)) for d in (data_dir, temp_dir) if d]
+
+
+def token_headers(port: str | int | None) -> dict[str, str]:
+    """Header with which the Client on *port* accepts requests.
+
+    The token changes when the Client restarts, so it is read for each request.
+    """
+    for path in token_paths(port):
+        try:
+            with open(path, encoding="utf-8") as file:
+                return {TOKEN_HEADER: file.read()}
+        except OSError:
+            continue
+    return {}
+
+
 def _http_request(
     method: str,
     url: str,
@@ -375,12 +407,12 @@ def _http_request(
 ) -> Any:
     """Minimal JSON-in / JSON-out HTTP call. Returns parsed JSON or None."""
     data = None
-    headers = {"Accept": "application/json"}
+    headers = {"Accept": "application/json", **token_headers(urllib.parse.urlsplit(url).port)}
     if body is not None:
         data = json.dumps(body).encode("utf-8")
         headers["Content-Type"] = "application/json"
 
-    if method == "POST":
+    if method == "POST" and not url.endswith("/report"):
         _activity.set()
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
@@ -492,7 +524,7 @@ def _prefs_block() -> dict[str, Any]:
 def _ping(port: str) -> bool:
     try:
         _http_request(
-            "GET",
+            "POST",
             f"http://127.0.0.1:{port}/{_api_version()}/report",
             body=_minimal_report_data(use_auth=False),
             connect_timeout=POLL_CONNECT_TIMEOUT,
@@ -883,7 +915,7 @@ def _poll_loop() -> None:
         report = None
         try:
             report = _http_request(
-                "GET",
+                "POST",
                 f"{get_base_url()}/report",
                 body=_minimal_report_data(),
                 connect_timeout=POLL_CONNECT_TIMEOUT,
@@ -1200,14 +1232,14 @@ def refresh_token(refresh_token_str: str, old_api_key: str = "") -> None:
     """
     body = _minimal_report_data(api_key=old_api_key)
     body["refresh_token"] = refresh_token_str
-    _http_request("GET", f"{get_base_url()}/refresh_token", body=body)
+    _http_request("POST", f"{get_base_url()}/refresh_token", body=body)
 
 
 def oauth2_logout(refresh_token_str: str, api_key: str = "") -> None:
     """Revoke tokens on the server via the client."""
     body = _minimal_report_data(api_key=api_key)
     body["refresh_token"] = refresh_token_str
-    _http_request("GET", f"{get_base_url()}/oauth2/logout", body=body)
+    _http_request("POST", f"{get_base_url()}/oauth2/logout", body=body)
 
 
 def get_user_profile(api_key: str = "") -> None:
@@ -1216,7 +1248,7 @@ def get_user_profile(api_key: str = "") -> None:
     The result arrives on ``/report`` as a ``profiles/get_user_profile`` task.
     """
     body = _minimal_report_data(api_key=api_key)
-    _http_request("GET", f"{get_base_url()}/profiles/get_user_profile", body=body)
+    _http_request("POST", f"{get_base_url()}/profiles/get_user_profile", body=body)
 
 
 def post(path: str, body: dict[str, Any] | None = None, api_key: str = "") -> None:

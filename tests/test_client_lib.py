@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import os
 from unittest.mock import Mock
 
@@ -49,6 +50,29 @@ def test_api_version_is_minor() -> None:
     # "/vX.Y" prefix is derived from global_vars.CLIENT_VERSION, whatever it
     # currently is - asserting against a literal would break on every bump.
     assert client_lib._api_version() == global_vars.CLIENT_VERSION
+
+
+def test_requests_carry_token_of_the_client(monkeypatch, tmp_path) -> None:
+    requests = []
+
+    def fake_urlopen(req, timeout):
+        requests.append(req)
+        return io.BytesIO(b"[]")
+
+    monkeypatch.setattr(client_lib.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(client_lib, "token_paths", lambda port: [str(tmp_path / f"{name}{port}") for name in "ab"])
+
+    def sent_token():
+        client_lib._http_request("POST", "http://127.0.0.1:1234/v1.14/report", body={})
+        return requests[-1].get_header(client_lib.TOKEN_HEADER.capitalize())
+
+    client_lib._activity.clear()
+    assert sent_token() is None
+    (tmp_path / "b1234").write_text("fallback")
+    assert sent_token() == "fallback"
+    (tmp_path / "a1234").write_text("new")
+    assert sent_token() == "new"
+    assert not client_lib._activity.is_set()  # Polling reports is not an activity.
 
 
 def test_binary_name_platform_suffix() -> None:
