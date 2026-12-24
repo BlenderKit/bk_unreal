@@ -81,7 +81,7 @@ def build_export_args(blend_path: str, output_dir: str, resolution: str) -> dict
     }
 
 
-EXPORT_FORMAT_VERSION = 6
+EXPORT_FORMAT_VERSION = 7
 """Oldest bk_client ``export_usd`` layout accepted from the cache.
 
 The recipe writes ``<stem>.export.json`` next to each export. A cached export
