@@ -222,6 +222,16 @@ def test_model_cache_path_layout() -> None:
     assert leaf.endswith("_99") or leaf.startswith("chair_2K_99")
 
 
+@pytest.mark.parametrize("key", ["id", "assetBaseId"])
+def test_model_download_needs_plain_ids(tmp_path, monkeypatch, key) -> None:
+    monkeypatch.setattr(prefs.prefs, "global_dir_resolved", lambda: str(tmp_path))
+    asset = {"id": "v1", "assetBaseId": "b1", "assetType": "model", "name": "Oak", key: "../other"}
+    with pytest.raises((RuntimeError, ValueError), match="invalid id"):
+        download.DownloadController(
+            asset_data=asset, drop_location=(0, 0, 0), drop_normal=(0, 0, 1), drop_rotation_z=0
+        )._download_model()
+
+
 def test_build_export_args_uses_usd_output() -> None:
     blend_path = os.path.abspath(os.path.join("tmp", "chair_99.blend"))
     out_dir = os.path.abspath(os.path.join("tmp", "out"))

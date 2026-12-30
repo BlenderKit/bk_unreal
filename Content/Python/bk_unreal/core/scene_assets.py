@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import threading
 import time
 import uuid
@@ -28,6 +29,8 @@ KEY_BASE_ID = "asset_base_id"
 KEY_VERSION_ID = "asset_id"
 KEY_TYPE = "asset_type"
 KEY_RESOLUTION = "resolution"
+
+_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 SAVE_REPORT_HEARTBEAT_SECONDS = 3600
 """An unchanged level is reported at most once per this many seconds."""
@@ -72,6 +75,11 @@ def merge_tags(existing: list[Any], asset: dict[str, Any], resolution: str) -> l
 # ── Asset data cache ─────────────────────────────────────────────────────────
 
 
+def is_asset_id(value: str) -> bool:
+    """Whether *value* is a plain asset id that can be used in a file name."""
+    return bool(_ID_RE.fullmatch(value))
+
+
 def _data_dir() -> str:
     from .prefs import prefs
 
@@ -81,7 +89,7 @@ def _data_dir() -> str:
 def remember_asset(asset: dict[str, Any]) -> None:
     """Keep the asset's search data so placed actors can be re-downloaded later."""
     version_id = str(asset.get("id") or "")
-    if not version_id:
+    if not is_asset_id(version_id):
         return
     try:
         os.makedirs(_data_dir(), exist_ok=True)
@@ -94,7 +102,7 @@ def remember_asset(asset: dict[str, Any]) -> None:
 
 def load_asset(version_id: str) -> dict[str, Any]:
     """Search data stored by :func:`remember_asset`, or ``{}``."""
-    if not version_id:
+    if not is_asset_id(version_id):
         return {}
     try:
         with open(os.path.join(_data_dir(), f"{version_id}.json"), encoding="utf-8") as fh:

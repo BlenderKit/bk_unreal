@@ -224,6 +224,9 @@ def test_asset_data_is_remembered(monkeypatch, tmp_path) -> None:
     scene_assets.remember_asset({"id": "v1", "name": "Oak"})
     assert scene_assets.load_asset("v1") == {"id": "v1", "name": "Oak"}
     assert scene_assets.load_asset("missing") == {}
+    (tmp_path / "other.json").write_text('{"id": "v1"}', encoding="utf-8")
+    assert scene_assets.load_asset("../other") == {}
+    assert scene_assets.load_asset(str(tmp_path / "other")) == {}
 
 
 def test_hdri_replaces_existing_sky_light(tmp_path, monkeypatch) -> None:

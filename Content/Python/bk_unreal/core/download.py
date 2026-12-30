@@ -29,6 +29,7 @@ from typing import Any
 from urllib.parse import unquote, urlparse
 
 from . import blender_runner, prefs
+from .scene_assets import is_asset_id
 
 log = logging.getLogger(__name__)
 
@@ -62,6 +63,8 @@ def model_cache_dir(asset_data: dict[str, Any], resolution: str) -> str:
     slug = _slugify(str(asset_data.get("slug") or asset_data.get("name") or asset_data.get("assetBaseId") or "asset"))
     asset_id = str(asset_data.get("id") or asset_data.get("assetBaseId") or "0")
     token = resolution_token(resolution)
+    if not is_asset_id(asset_id):
+        raise ValueError("The asset has an invalid id. Drag it in again from the asset bar.")
     root = "materials" if str(asset_data.get("assetType") or "").lower() == "material" else "models"
     return os.path.join(global_dir, root, f"{slug}_{asset_id}", f"{slug}_{token}_{asset_id}")
 
@@ -503,6 +506,8 @@ class DownloadController:
         """Resolve a model URL, download it into the cache, and ensure it is a .blend."""
         if not self.asset_id:
             raise RuntimeError("Asset is missing an asset id; cannot resolve model cache path.")
+        if not is_asset_id(self.asset_id):
+            raise RuntimeError("The asset has an invalid id. Drag it in again from the asset bar.")
 
         os.makedirs(self.model_dir, exist_ok=True)
         file_path = os.path.join(self.model_dir, f"{self.asset_id}.blend")
