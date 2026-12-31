@@ -1,4 +1,5 @@
 #include "BlendkitViewportLibrary.h"
+#include "BlendkitPreviewMeshComponent.h"
 
 #include "Editor.h"
 #include "EditorViewportClient.h"
@@ -11,7 +12,6 @@
 #include "LevelEditorViewport.h"
 #include "SceneView.h"
 #include "UnrealClient.h"
-#include "DrawDebugHelpers.h"
 #include "CollisionQueryParams.h"
 #include "Components/PrimitiveComponent.h"
 #include "Materials/MaterialInterface.h"
@@ -290,23 +290,28 @@ void UBlendkitViewportLibrary::GetWorldUnitsPerPixel(bool& bValid, const FVector
 	bValid = true;
 }
 
-void UBlendkitViewportLibrary::DrawDebugTriangleMesh(UObject* WorldContextObject, const TArray<FVector>& Verts, const FLinearColor& Color, float Duration)
+void UBlendkitViewportLibrary::ShowPlacementPreview(UObject* WorldContextObject, const TArray<FVector>& Verts, const FLinearColor& Color, float BottomZ, float TopZ, const TArray<FVector>& LinePoints, const TArray<FLinearColor>& LineColors, const TArray<float>& LineWidths, const FVector& Location, const FVector& AxisX, const FVector& AxisY, const FVector& AxisZ)
 {
 	UWorld* World = GEngine ? GEngine->GetWorldFromContextObject(WorldContextObject, EGetWorldErrorMode::ReturnNull) : nullptr;
-	const int32 NumTris = Verts.Num() / 3;
-	if (World == nullptr || NumTris <= 0)
+	const int32 NumLines = FMath::Min3(LinePoints.Num() / 2, LineColors.Num(), LineWidths.Num());
+	TArray<FBlendkitPreviewLine> Lines;
+	Lines.Reserve(NumLines);
+	for (int32 Index = 0; Index < NumLines; ++Index)
 	{
-		return;
+		Lines.Add({LinePoints[2 * Index], LinePoints[2 * Index + 1], LineColors[Index], LineWidths[Index]});
 	}
+	UBlendkitPreviewMeshComponent::Show(World, Verts, Color, BottomZ, TopZ, Lines, FTransform(AxisX, AxisY, AxisZ, Location));
+}
 
-	TArray<int32> Indices;
-	Indices.Reserve(NumTris * 3);
-	for (int32 i = 0; i < NumTris * 3; ++i)
-	{
-		Indices.Add(i);
-	}
+void UBlendkitViewportLibrary::MovePlacementPreview(UObject* WorldContextObject, const FVector& Location, const FVector& AxisX, const FVector& AxisY, const FVector& AxisZ, bool& bMoved)
+{
+	UWorld* World = GEngine ? GEngine->GetWorldFromContextObject(WorldContextObject, EGetWorldErrorMode::ReturnNull) : nullptr;
+	bMoved = UBlendkitPreviewMeshComponent::Move(World, FTransform(AxisX, AxisY, AxisZ, Location));
+}
 
-	::DrawDebugMesh(World, Verts, Indices, Color.ToFColor(true), false, Duration, SDPG_World);
+void UBlendkitViewportLibrary::HidePlacementPreview()
+{
+	UBlendkitPreviewMeshComponent::Hide();
 }
 
 void UBlendkitViewportLibrary::DrawDebugTextWorld(bool bEnabled, const FVector& WorldLocation, const FString& Text, const FLinearColor& Color)
@@ -357,6 +362,11 @@ void UBlendkitViewportLibrary::SetPlacementRealtimeOverride(bool bEnabled)
 		}
 	}
 	GPlacementRealtimeActive = bEnabled;
+	if (!bEnabled)
+	{
+		// Without realtime nothing ticks the preview's lifetime down.
+		UBlendkitPreviewMeshComponent::Hide();
+	}
 }
 
 float UBlendkitViewportLibrary::GetLastRenderDelta()

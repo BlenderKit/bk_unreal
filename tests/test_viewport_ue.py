@@ -76,3 +76,95 @@ def test_raycast_preserves_elevated_surface_or_falls_back_to_floor(
         assert result == (True, (10.0, 20.0, 75.0), (0.0, 0.0, 1.0), False)
     else:
         assert result == (True, (0.0, 0.0, 0.0), (0.0, 0.0, 1.0), True)
+
+
+def _preview_state(**overrides: object) -> SimpleNamespace:
+    state = {
+        "proxor_mesh": [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, 2.0)],
+        "proxor_lines": [((0.0, 0.0, 0.0), (0.0, 0.0, 2.0))],
+        "arrow_lines": [],
+        "bbox_min": (-1.0, -1.0, 0.0),
+        "bbox_max": (1.0, 1.0, 2.0),
+        "location": (10.0, 0.0, 0.0),
+        "surface_normal": (0.0, 0.0, 1.0),
+        "rotation_z": 0.0,
+        "has_hit": True,
+        "hit_floor": False,
+        "downloading": False,
+        "download_progress": 0.0,
+    }
+    return SimpleNamespace(**{**state, **overrides})
+
+
+@pytest.fixture
+def preview_api(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    library = SimpleNamespace(
+        show_placement_preview=Mock(),
+        move_placement_preview=Mock(return_value=True),
+        hide_placement_preview=Mock(),
+    )
+    unreal = SimpleNamespace(
+        BlendkitViewportLibrary=library,
+        Vector=lambda *xyz: xyz,
+        LinearColor=lambda r, g, b, a: SimpleNamespace(r=r, g=g, b=b, a=a),
+    )
+    monkeypatch.setattr(viewport_ue, "_unreal", lambda: unreal)
+    monkeypatch.setattr(viewport_ue, "_editor_world", lambda _unreal: "world")
+    monkeypatch.setattr(viewport_ue, "_draw_asset_label", Mock())
+    monkeypatch.setattr(viewport_ue, "_shown_preview", None)
+    monkeypatch.setattr(viewport_ue, "_warned_no_preview", False)
+    return library
+
+
+def test_moving_the_cursor_moves_the_preview_instead_of_rebuilding_it(preview_api: SimpleNamespace) -> None:
+    state = _preview_state()
+    viewport_ue.update_preview_actor(None, state)
+    state.location = (50.0, 0.0, 0.0)
+    viewport_ue.update_preview_actor(None, state)
+
+    preview_api.show_placement_preview.assert_called_once()
+    world, location, *axes = preview_api.move_placement_preview.call_args.args
+    assert (world, location) == ("world", (50.0, 0.0, 0.0))
+    assert axes == [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)]
+
+
+@pytest.mark.parametrize(
+    "change", [{"has_hit": False}, {"proxor_mesh": [(0.0, 0.0, 0.0)] * 3}, {"downloading": True}, {}]
+)
+def test_preview_is_sent_again_when_it_changed_or_is_gone(preview_api: SimpleNamespace, change: dict) -> None:
+    viewport_ue.update_preview_actor(None, _preview_state())
+    preview_api.move_placement_preview.return_value = bool(change)  # no change: the preview is gone
+    viewport_ue.update_preview_actor(None, _preview_state(**change))
+
+    assert preview_api.show_placement_preview.call_count == 2
+
+
+def test_preview_is_hidden_when_the_drag_ends(preview_api: SimpleNamespace) -> None:
+    viewport_ue.update_preview_actor(None, _preview_state())
+    viewport_ue._unreal().BlendkitViewportLibrary.draw_debug_text_world = Mock()
+    viewport_ue.destroy_preview_actor(None)
+
+    preview_api.hide_placement_preview.assert_called_once_with()
+    assert viewport_ue._shown_preview is None
+
+
+def test_download_progress_reveals_the_preview_from_the_bottom() -> None:
+    state = _preview_state(proxor_mesh=[(0.0, 0.0, 0.0)] * 3 + [(0.0, 0.0, 2.0)] * 3)
+
+    assert viewport_ue._revealed_mesh(state.proxor_mesh, 1.0) == [(0.0, 0.0, 0.0)] * 3
+    dark, bright = viewport_ue._preview_lines(state, 1.0)[-2:]
+    assert dark[1] == (0.0, 0.0, 2.0) and dark[2] < 1.0
+    assert bright[1] == (0.0, 0.0, 1.0) and bright[2] == 1.0
+
+
+def test_preview_falls_back_to_lines_with_an_old_native_module(
+    monkeypatch: pytest.MonkeyPatch, preview_api: SimpleNamespace
+) -> None:
+    del preview_api.show_placement_preview
+    draw_line = Mock()
+    monkeypatch.setattr(viewport_ue, "_units_per_pixel", lambda *_args: 1.0)
+    monkeypatch.setattr(viewport_ue, "_draw_line", draw_line)
+
+    viewport_ue.update_preview_actor(None, _preview_state())
+
+    assert draw_line.call_count == 12 + 1 + 3  # box, proxor line, triangle

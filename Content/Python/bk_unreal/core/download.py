@@ -251,17 +251,41 @@ def failure_reason(text: str) -> str:
     return reason
 
 
-def show_failure_dialog(asset_name: str, reason: str) -> None:
-    """Show a modal editor dialog explaining why an asset import failed (editor thread only)."""
+def access_denied_reason(asset: dict[str, Any]) -> str:
+    """Return why the current account cannot download *asset*, '' when it can.
+
+    The server decides this for each search, so it is known before anything is
+    downloaded.
+    """
+    if asset.get("canDownload", True) != 0:
+        return ""
+    if asset.get("isPrivate"):
+        return "This private asset is not available to the current account."
+    if asset.get("isForSale"):
+        return "This asset must be purchased before it can be downloaded."
+    if asset.get("isFree") is False:
+        return "This asset requires a Full Plan. Log in with a Full Plan account, or upgrade your plan."
+    return "This asset is not available to the current account. Log in to download it."
+
+
+def show_dialog(title: str, message: str) -> None:
+    """Show a modal editor dialog with an OK button (editor thread only)."""
     try:
         import unreal
     except ImportError:
         return
-    message = f"Blendkit could not import '{asset_name}'.\n\nReason: {reason}\n\nSee the Output Log for full details."
     try:
-        unreal.EditorDialog.show_message("Blendkit import failed", message, unreal.AppMsgType.OK)
+        unreal.EditorDialog.show_message(title, message, unreal.AppMsgType.OK)
     except Exception as exc:
-        log.warning("Could not show import failure dialog: %s", exc)
+        log.warning("Could not show the '%s' dialog: %s", title, exc)
+
+
+def show_failure_dialog(asset_name: str, reason: str) -> None:
+    """Show a modal editor dialog explaining why an asset import failed (editor thread only)."""
+    show_dialog(
+        "Blendkit import failed",
+        f"Blendkit could not import '{asset_name}'.\n\nReason: {reason}\n\nSee the Output Log for full details.",
+    )
 
 
 class DownloadController:
