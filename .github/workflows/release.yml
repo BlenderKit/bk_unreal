@@ -176,6 +176,7 @@ jobs:
           name: "Blendkit-unreal ${{ needs.prepare.outputs.version }}"
           prerelease: ${{ needs.prepare.outputs.channel == 'alpha' }}
           fail_on_unmatched_files: true
+          generate_release_notes: true
           body: |
             Blendkit-unreal **${{ needs.prepare.outputs.version }}** (${{ needs.prepare.outputs.channel }}).
 
