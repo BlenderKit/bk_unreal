@@ -364,3 +364,67 @@ def test_native_search_applies_filters(monkeypatch, tmp_path):
     asset_bar_native._next_url = "https://example.com/next"
     asset_bar_native._on_load_more()
     assert queries[-1]["filters"]["author_id"] == 77
+
+
+@pytest.mark.parametrize(
+    ("asset", "expected"),
+    [
+        ({}, ""),
+        ({"canDownload": None}, ""),
+        ({"isFree": False, "canDownload": True}, ""),
+        ({"isFree": False, "canDownload": False}, "Full Plan"),
+        ({"isFree": False, "canDownload": 0}, "Full Plan"),
+        ({"isForSale": True, "canDownload": False}, "purchased"),
+        ({"isPrivate": True, "canDownload": False}, "private"),
+        ({"isFree": True, "canDownload": False}, "Log in"),
+    ],
+)
+def test_access_denied_reason(asset, expected):
+    """Only an explicit refusal by the server locks an asset."""
+    from bk_unreal.core import download
+
+    reason = download.access_denied_reason(asset)
+    assert expected in reason
+    assert bool(reason) is bool(expected)
+
+
+@pytest.mark.parametrize("can_download", [True, False])
+def test_unavailable_asset_is_neither_dragged_nor_placed(monkeypatch, can_download):
+    """Dragging or clicking a locked tile explains why instead of starting a placement."""
+    from bk_unreal.ui_native import asset_bar_native
+
+    placed, dialogs = [], []
+    asset = {"assetBaseId": "truck", "isFree": False, "canDownload": can_download}
+    monkeypatch.setattr(asset_bar_native, "_assets", {"truck": asset})
+    monkeypatch.setattr(asset_bar_native, "_thumb_for", lambda asset: "")
+    monkeypatch.setattr(asset_bar_native, "_run_on_game_thread", lambda func: func())
+    monkeypatch.setattr(asset_bar_native.placement, "start_drag", lambda *args: placed.append("drag"))
+    monkeypatch.setattr(asset_bar_native.placement, "place_at_origin", lambda *args: placed.append("click"))
+    monkeypatch.setattr(asset_bar_native.download, "show_dialog", lambda title, text: dialogs.append(text))
+
+    asset_bar_native._on_drag("truck")
+    asset_bar_native._on_clicked("truck")
+
+    assert placed == (["drag", "click"] if can_download else [])
+    assert len(dialogs) == (0 if can_download else 2)
+
+
+@pytest.mark.parametrize(
+    ("asset_type", "listing", "expected"),
+    [("model", False, "model"), ("collection", True, "collection"), (None, False, "collection")],
+)
+def test_login_change_reloads_results(monkeypatch, asset_type, listing, expected):
+    """Permissions belong to the account, so a login or logout searches again."""
+    from bk_unreal.ui_native import asset_bar_native
+
+    searches = []
+    monkeypatch.setattr(asset_bar_native, "_assets", {"truck": {}})
+    monkeypatch.setattr(asset_bar_native, "_search_text", "truck")
+    monkeypatch.setattr(asset_bar_native, "_listing", listing)
+    monkeypatch.setattr(asset_bar_native, "_asset_type", asset_type or ",".join(asset_bar_native.PLACEABLE_TYPES))
+    monkeypatch.setattr(asset_bar_native.bk_bookmarks, "refresh", lambda: None)
+    monkeypatch.setattr(asset_bar_native, "_run_on_game_thread", lambda func: func())
+    monkeypatch.setattr(asset_bar_native, "_on_search", lambda *args: searches.append(args))
+
+    asset_bar_native._on_login_changed()
+    assert searches == [("truck", expected)]

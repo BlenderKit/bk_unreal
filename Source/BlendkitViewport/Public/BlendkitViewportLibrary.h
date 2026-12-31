@@ -65,14 +65,23 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Blendkit|Viewport")
 	static void GetWorldUnitsPerPixel(bool& bValid, const FVector& WorldLocation, float& OutUnitsPerPixel);
 
-	/** Draws a filled, unlit triangle-soup mesh for one frame (Verts.Num()
-	 * must be a multiple of 3; each consecutive triple is one triangle, no
-	 * shared-vertex indexing). Wraps the engine's ``::DrawDebugMesh`` global
-	 * directly rather than going through ``UKismetSystemLibrary``, whose
-	 * Python binding does not expose an equivalent function. Used for the
-	 * proxor hologram preview during drag-to-place. */
+	/** Shows the drag-to-place preview, replacing the previous one: a solid,
+	 * unlit triangle-soup mesh (each consecutive triple of Verts is one
+	 * triangle) and lines (pairs of LinePoints, with one color and width in
+	 * screen pixels per pair), all in local space. Color darkens from TopZ to
+	 * BottomZ. The engine's ``::DrawDebugMesh`` is not used because it is
+	 * always translucent, which shows overlapping parts as patches. */
 	UFUNCTION(BlueprintCallable, Category = "Blendkit|Viewport")
-	static void DrawDebugTriangleMesh(UObject* WorldContextObject, const TArray<FVector>& Verts, const FLinearColor& Color, float Duration);
+	static void ShowPlacementPreview(UObject* WorldContextObject, const TArray<FVector>& Verts, const FLinearColor& Color, float BottomZ, float TopZ, const TArray<FVector>& LinePoints, const TArray<FLinearColor>& LineColors, const TArray<float>& LineWidths, const FVector& Location, const FVector& AxisX, const FVector& AxisY, const FVector& AxisZ);
+
+	/** Moves the preview and keeps it visible. bMoved is false when there is
+	 * none (anymore), so ShowPlacementPreview is needed. */
+	UFUNCTION(BlueprintCallable, Category = "Blendkit|Viewport")
+	static void MovePlacementPreview(UObject* WorldContextObject, const FVector& Location, const FVector& AxisX, const FVector& AxisY, const FVector& AxisZ, bool& bMoved);
+
+	/** Removes the preview. */
+	UFUNCTION(BlueprintCallable, Category = "Blendkit|Viewport")
+	static void HidePlacementPreview();
 
 	/** Draws (or hides, if bEnabled is false) a single screen-space text label
 	 * anchored to WorldLocation, every viewport render. Unlike

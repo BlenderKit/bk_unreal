@@ -24,7 +24,7 @@ from typing import Any
 
 from ..core import asset_collections as bk_collections
 from ..core import bookmarks as bk_bookmarks
-from ..core import client_lib, editor_thread, placement
+from ..core import client_lib, download, editor_thread, placement
 from ..core import collection_membership as bk_membership
 from ..core import search as bk_search
 from ..core.prefs import prefs
@@ -169,7 +169,7 @@ def _make_item(asset: dict[str, Any]):
         asset_id=asset_id,
         name=str(asset.get("name") or ""),
         asset_type=str(asset.get("assetType") or _asset_type),
-        can_download=bool(asset.get("canDownload", True)),
+        can_download=not download.access_denied_reason(asset),
         bookmarked=bk_bookmarks.is_bookmarked(asset_id, str(asset.get("id") or "")),
         thumbnail_path=_thumb_for(asset),
         description=str(asset.get("description") or ""),
@@ -454,10 +454,21 @@ def _on_thumbnail(asset_id: str, path: str) -> None:
     _run_on_game_thread(lambda: _bridge() and _bridge().set_thumbnail(asset_id, path))
 
 
+def _explain_denied_access(asset: dict[str, Any]) -> bool:
+    """Tell the user why *asset* cannot be placed; ``False`` when it can (game thread)."""
+    reason = download.access_denied_reason(asset)
+    if not reason:
+        return False
+    log.info("Placement of %s blocked: %s", asset.get("name", "?"), reason)
+    # A modal dialog must not open inside the tile's own mouse event.
+    _run_on_game_thread(lambda: download.show_dialog("Asset access", reason))
+    return True
+
+
 def _on_drag(asset_id: str) -> None:
     """Slate tile drag crossed the threshold (game thread)."""
     asset = _assets.get(asset_id)
-    if asset is None:
+    if asset is None or _explain_denied_access(asset):
         return
     thumb = _thumb_for(asset)
     try:
@@ -470,6 +481,8 @@ def _on_clicked(asset_id: str) -> None:
     """Plain click on an asset tile: place it at the world origin (game thread)."""
     asset = _assets.get(asset_id)
     if asset is None or asset.get("assetType") == bk_collections.ASSET_TYPE:
+        return
+    if _explain_denied_access(asset):
         return
     try:
         placement.place_at_origin(asset)
@@ -495,20 +508,28 @@ def _on_activated(asset_id: str) -> None:
 
 
 def _on_bookmarks_loaded() -> None:
-    """The account's bookmarks arrived (report-poll thread): refresh the stars."""
+    """The account's bookmarks arrived (report-poll thread): refresh the badges."""
     _run_on_game_thread(lambda: _assets and _push_results())
+
+
+def _reload_results() -> None:
+    """Search again: what can be downloaded depends on the account (game thread)."""
+    if not _assets and not _loading:
+        return
+    in_collections = _listing or _asset_type == ",".join(PLACEABLE_TYPES)
+    _on_search(_search_text, bk_collections.ASSET_TYPE if in_collections else _asset_type)
 
 
 def _on_login_changed() -> None:
-    """Login or logout (report-poll thread): load the account's bookmarks."""
+    """Login or logout (report-poll thread): load the account's bookmarks and results."""
     bk_bookmarks.refresh()
-    _run_on_game_thread(lambda: _assets and _push_results())
+    _run_on_game_thread(_reload_results)
 
 
 def _on_bookmark_toggled(asset_id: str) -> None:
     """Bookmark badge / context menu toggle (game thread)."""
     bk_bookmarks.toggle(asset_id, _assets.get(asset_id))
-    # Re-push current results so the star reflects the new state.
+    # Re-push current results so the badge reflects the new state.
     _push_results()
 
 

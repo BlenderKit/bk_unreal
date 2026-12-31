@@ -30,6 +30,8 @@ public class BlendkitViewport : ModuleRules
 			"AssetRegistry",
 			"WorkspaceMenuStructure", // dockable tab menu group
 			"DesktopPlatform",
+			"RenderCore",         // scene proxy of the preview mesh
+			"RHI",
 			"Projects",           // IPluginManager: locate the logo in the plugin
 		});
 	}

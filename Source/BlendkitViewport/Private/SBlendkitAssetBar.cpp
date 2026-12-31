@@ -48,6 +48,10 @@ namespace
 	constexpr float CollectionCornerSize = 0.46f;
 	constexpr float CollectionCornerTextX = 0.2f;
 	constexpr float CollectionCornerTextY = 0.21f;
+	// Bookmark (top right) and padlock (bottom right) of a tile, as in the Blender add-on.
+	// They shrink on small tiles so that both fit.
+	float BadgeSizeFor(float TileWidth) { return FMath::Min(22.f, (TileWidth - 10.f) * 0.35f); }
+	constexpr float BadgeMargin = 4.f;
 
 	// Same palette as the Maya and Houdini panels, so the add-ons look like one product.
 	FLinearColor Hex(const TCHAR* Value)
@@ -123,6 +127,22 @@ namespace
 		}
 
 		return MakeShareable(new FSlateDynamicImageBrush(ResourceName, FVector2D(Width, Height)));
+	}
+
+	/** One of the plugin's icons, e.g. "locked.png"; loaded once. */
+	const FSlateBrush* IconBrush(const FString& FileName)
+	{
+		static TMap<FString, TSharedPtr<FSlateBrush>> Brushes;
+		TSharedPtr<FSlateBrush>& Brush = Brushes.FindOrAdd(FileName);
+		if (!Brush.IsValid())
+		{
+			const TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("Blendkit"));
+			if (Plugin.IsValid())
+			{
+				Brush = MakeImageBrush(FPaths::Combine(Plugin->GetContentDir(), TEXT("Python/bk_unreal/data/icons"), FileName));
+			}
+		}
+		return Brush.Get();
 	}
 }
 
@@ -434,7 +454,7 @@ public:
 						SNew(SButton)
 						.Text_Lambda([this]()
 						{
-							return (Item.IsValid() && Item->bBookmarked) ? LOCTEXT("DetailRemoveBookmark", "★ Bookmarked") : LOCTEXT("DetailAddBookmark", "☆ Add Bookmark");
+							return (Item.IsValid() && Item->bBookmarked) ? LOCTEXT("DetailRemoveBookmark", "Remove bookmark") : LOCTEXT("DetailAddBookmark", "Add bookmark");
 						})
 						.OnClicked_Lambda([this]()
 						{
@@ -613,18 +633,42 @@ public:
 						+ SOverlay::Slot()
 						.HAlign(HAlign_Right)
 						.VAlign(VAlign_Top)
+						.Padding(BadgeMargin)
 						[
 							SNew(SButton)
 							.ButtonStyle(FCoreStyle::Get(), "NoBorder")
-							.Visibility_Lambda([this]() { return IsCollection() ? EVisibility::Collapsed : EVisibility::Visible; })
+							.ContentPadding(0.f)
+							// Bookmarked assets always show it, the others only under the mouse.
+							.Visibility_Lambda([this]()
+							{
+								return (!IsCollection() && Item.IsValid() && (Item->bBookmarked || IsHovered())) ? EVisibility::Visible : EVisibility::Collapsed;
+							})
 							.ToolTipText(LOCTEXT("BookmarkTip", "Toggle bookmark"))
 							.OnClicked(this, &SBlendkitAssetTile::OnBookmarkClicked)
 							[
-								SNew(STextBlock)
-								.Text_Lambda([this]()
-								{
-									return FText::FromString((Item.IsValid() && Item->bBookmarked) ? TEXT("\u2605") : TEXT("\u2606"));
-								})
+								SNew(SBox)
+								.WidthOverride(BadgeSizeFor(TileWidth))
+								.HeightOverride(BadgeSizeFor(TileWidth))
+								[
+									SNew(SImage)
+									.Image_Lambda([this]()
+									{
+										return IconBrush((Item.IsValid() && Item->bBookmarked) ? TEXT("bookmark_full.png") : TEXT("bookmark_empty.png"));
+									})
+								]
+							]
+						]
+						+ SOverlay::Slot()
+						.HAlign(HAlign_Right)
+						.VAlign(VAlign_Bottom)
+						.Padding(BadgeMargin)
+						[
+							SNew(SBox)
+							.WidthOverride(BadgeSizeFor(TileWidth))
+							.HeightOverride(BadgeSizeFor(TileWidth))
+							.Visibility_Lambda([this]() { return IsLocked() ? EVisibility::HitTestInvisible : EVisibility::Collapsed; })
+							[
+								SNew(SImage).Image_Lambda([]() { return IconBrush(TEXT("locked.png")); })
 							]
 						]
 					]
@@ -653,6 +697,11 @@ public:
 				return FReply::Handled();  // opened on release; collections are not dragged
 			}
 			bDragged = false;
+			if (IsLocked())
+			{
+				// Not dragged; the release (captured, so anywhere) explains why.
+				return FReply::Handled().CaptureMouse(SharedThis(this));
+			}
 			return FReply::Handled().DetectDrag(SharedThis(this), EKeys::LeftMouseButton);
 		}
 		if (Event.GetEffectingButton() == EKeys::RightMouseButton)
@@ -704,7 +753,7 @@ public:
 			{
 				Bridge->OnAssetClicked.Broadcast(Item->AssetId);
 			}
-			return FReply::Handled();
+			return FReply::Handled().ReleaseMouseCapture();
 		}
 		if (Event.GetEffectingButton() == EKeys::RightMouseButton && Item.IsValid())
 		{
@@ -802,6 +851,12 @@ public:
 		return Item.IsValid() && Item->AssetType == TEXT("collection");
 	}
 
+	/** The current account cannot download the asset. */
+	bool IsLocked() const
+	{
+		return Item.IsValid() && !IsCollection() && !Item->bCanDownload;
+	}
+
 	/** As in Blender, the corner shows once the cover is in. */
 	bool ShowsCollectionCorner() const
 	{
@@ -812,20 +867,6 @@ public:
 	{
 		static const FSlateRoundedBoxBrush Brush(Hex(TEXT("9620d1")), 9.f);
 		return &Brush;
-	}
-
-	static const FSlateBrush* CollectionCornerBrush()
-	{
-		static TSharedPtr<FSlateBrush> Brush;
-		if (!Brush.IsValid())
-		{
-			const TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("Blendkit"));
-			if (Plugin.IsValid())
-			{
-				Brush = MakeImageBrush(FPaths::Combine(Plugin->GetContentDir(), TEXT("Python/bk_unreal/data/icons/collection_corner.png")));
-			}
-		}
-		return Brush.Get();
 	}
 
 	/** The curled top-left corner with the collection's item count on the flap. */
@@ -841,7 +882,7 @@ public:
 				SNew(SOverlay)
 				+ SOverlay::Slot()
 				[
-					SNew(SImage).Image(CollectionCornerBrush())
+					SNew(SImage).Image(IconBrush(TEXT("collection_corner.png")))
 				]
 				+ SOverlay::Slot()
 				.HAlign(HAlign_Left)

@@ -648,10 +648,15 @@ def spawn_preview_actor() -> Any:
 
 
 def destroy_preview_actor(actor: Any) -> None:
-    """No-op placeholder; see :func:`spawn_preview_actor`. Also clears any lingering debug text."""
+    """Remove the preview and its label."""
+    global _shown_preview
     unreal_mod = _unreal()
     if unreal_mod is None:
         return
+    _shown_preview = None
+    lib = getattr(unreal_mod, "BlendkitViewportLibrary", None)
+    if hasattr(lib, "hide_placement_preview"):
+        lib.hide_placement_preview()
     _set_debug_text(unreal_mod, False, (0.0, 0.0, 0.0), "", unreal_mod.LinearColor(1.0, 1.0, 1.0, 1.0))
 
 
@@ -728,43 +733,116 @@ def _units_per_pixel(unreal_mod: Any, world_location: tuple) -> float:
 
 
 def update_preview_actor(_actor: Any, state: Any) -> None:
-    """Draw the green/cyan/red bbox + proxor wireframe/hologram for one frame."""
+    """Show the bbox, arrow and proxor at the state's position; green on a hit, red without one."""
     unreal_mod = _unreal()
     if unreal_mod is None:
         return
 
-    color = unreal_mod.LinearColor(*(c / 255.0 for c in _COLOR_MISS), 1.0)
+    rgb = _COLOR_MISS
     if state.has_hit:
         rgb = _COLOR_FLOOR if state.hit_floor else _COLOR_HIT
-        color = unreal_mod.LinearColor(*(c / 255.0 for c in rgb), 1.0)
+    color = unreal_mod.LinearColor(*(c / 255.0 for c in rgb), 1.0)
+    transform = (state.location, surface_basis(state.surface_normal, float(state.rotation_z)))
 
-    upp = _units_per_pixel(unreal_mod, state.location)
-    box_thickness = max(_MIN_WORLD_THICKNESS, _BOX_THICKNESS_PX * upp)
-    proxor_thickness = max(_MIN_WORLD_THICKNESS, _PROXOR_LINE_THICKNESS_PX * upp)
-    rotation_z = float(state.rotation_z)
-    transform = (state.location, surface_basis(state.surface_normal, rotation_z))
-
-    corners = [_transform_point(p, transform) for p in _bbox_corners(state.bbox_min, state.bbox_max)]
-    for a, b in _BOX_EDGES:
-        _draw_line(unreal_mod, corners[a], corners[b], color, box_thickness)
-
-    if getattr(state, "downloading", False):
-        _draw_proxor_lines_with_reveal(unreal_mod, state, color, proxor_thickness, transform)
-    else:
-        for seg in state.proxor_lines:
-            a = _transform_point(seg[0], transform)
-            b = _transform_point(seg[1], transform)
-            _draw_line(unreal_mod, a, b, color, proxor_thickness)
-
-    for seg in state.arrow_lines:
-        a = _transform_point(seg[0], transform)
-        b = _transform_point(seg[1], transform)
-        _draw_line(unreal_mod, a, b, color, box_thickness)
-
-    if state.proxor_mesh:
-        _draw_proxor_mesh(unreal_mod, state, color, proxor_thickness, transform)
-
+    if not _show_native_preview(unreal_mod, state, rgb, color, transform):
+        _draw_line_preview(unreal_mod, state, color, transform)
     _draw_asset_label(unreal_mod, state, color, transform)
+
+
+_shown_preview: tuple | None = None  # what the native preview shows now, see _show_native_preview
+_warned_no_preview = False
+
+
+def _show_native_preview(unreal_mod: Any, state: Any, rgb: tuple, color: Any, transform: _Transform) -> bool:
+    """Show the preview with the plugin's C++ module; ``False`` when that is not possible.
+
+    The geometry is sent only when it changes. While the cursor just moves, the
+    preview already on screen is moved, which is fast and cannot flicker.
+    """
+    global _shown_preview, _warned_no_preview
+    world = _editor_world(unreal_mod)
+    lib = getattr(unreal_mod, "BlendkitViewportLibrary", None)
+    if world is None or not hasattr(lib, "show_placement_preview"):
+        if world is not None and not _warned_no_preview:
+            log.warning("Drawing the placement preview as lines; rebuild BlendkitViewport and restart Unreal.")
+            _warned_no_preview = True
+        return False
+    location, basis = transform
+    placement = [unreal_mod.Vector(*v) for v in (location, *basis)]
+    reveal_z = _download_reveal_z(state) if getattr(state, "downloading", False) else None
+    # The lists are replaced, never edited in place, when a proxor arrives.
+    shown = (state.proxor_mesh, state.proxor_lines, state.arrow_lines, state.bbox_min, state.bbox_max, rgb, reveal_z)
+    try:
+        if _shown_preview == shown and lib.move_placement_preview(world, *placement):
+            return True
+        lines = _preview_lines(state, reveal_z)
+        lib.show_placement_preview(
+            world,
+            [unreal_mod.Vector(*p) for p in _revealed_mesh(state.proxor_mesh, reveal_z)],
+            color,
+            float(state.bbox_min[2]),
+            float(state.bbox_max[2]),
+            [unreal_mod.Vector(*p) for a, b, _shade, _width in lines for p in (a, b)],
+            [unreal_mod.LinearColor(color.r * k, color.g * k, color.b * k, 1.0) for _a, _b, k, _width in lines],
+            [width for _a, _b, _shade, width in lines],
+            *placement,
+        )
+    except Exception as exc:
+        _shown_preview = None
+        if not _warned_no_preview:
+            log.warning("Native placement preview failed; rebuild BlendkitViewport and restart Unreal: %s", exc)
+            _warned_no_preview = True
+        return False
+    _shown_preview = shown
+    return True
+
+
+def _preview_lines(state: Any, reveal_z: float | None) -> list[tuple[tuple, tuple, float, float]]:
+    """Return the preview's local ``(start, end, brightness, pixel width)`` lines.
+
+    With *reveal_z* (download progress) the proxor's lines are dark above that height.
+    """
+    corners = _bbox_corners(state.bbox_min, state.bbox_max)
+    lines = [(corners[a], corners[b], 1.0, _BOX_THICKNESS_PX) for a, b in _BOX_EDGES]
+    lines += [(a, b, 1.0, _BOX_THICKNESS_PX) for a, b in state.arrow_lines]
+    for a, b in state.proxor_lines:
+        if reveal_z is None:
+            lines.append((a, b, 1.0, _PROXOR_LINE_THICKNESS_PX))
+            continue
+        lines.append((a, b, 0.35, _PROXOR_LINE_THICKNESS_PX * 0.65))
+        clipped = _clip_segment_z(a, b, reveal_z)
+        if clipped is not None:
+            lines.append((*clipped, 1.0, _PROXOR_LINE_THICKNESS_PX))
+    return lines
+
+
+def _revealed_mesh(mesh: list, reveal_z: float | None) -> list:
+    """Return the triangles of *mesh* that lie below *reveal_z* (all without one)."""
+    points = mesh[: len(mesh) - len(mesh) % 3]
+    if reveal_z is None:
+        return points
+    shown: list = []
+    for i in range(0, len(points), 3):
+        tri = points[i : i + 3]
+        if sum(float(p[2]) for p in tri) / 3.0 <= reveal_z:
+            shown.extend(tri)
+    return shown
+
+
+def _draw_line_preview(unreal_mod: Any, state: Any, color: Any, transform: _Transform) -> None:
+    """Fallback for an outdated C++ module: the preview as debug lines, the mesh as a wireframe."""
+    upp = _units_per_pixel(unreal_mod, state.location)
+    reveal_z = _download_reveal_z(state) if getattr(state, "downloading", False) else None
+    for a, b, shade, width in _preview_lines(state, reveal_z):
+        line_color = unreal_mod.LinearColor(color.r * shade, color.g * shade, color.b * shade, 1.0)
+        thickness = max(_MIN_WORLD_THICKNESS, width * upp)
+        _draw_line(unreal_mod, _transform_point(a, transform), _transform_point(b, transform), line_color, thickness)
+    points = [_transform_point(p, transform) for p in _revealed_mesh(state.proxor_mesh, reveal_z)]
+    thickness = max(_MIN_WORLD_THICKNESS, _PROXOR_LINE_THICKNESS_PX * upp)
+    for i in range(0, len(points), 3):
+        a, b, c = points[i : i + 3]
+        for start, end in ((a, b), (b, c), (c, a)):
+            _draw_line(unreal_mod, start, end, color, thickness)
 
 
 def _download_reveal_z(state: Any) -> float:
@@ -785,28 +863,6 @@ def _clip_segment_z(a: tuple, b: tuple, z_limit: float) -> tuple[tuple, tuple] |
     t = (z_limit - az) / denom
     mid = (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, z_limit)
     return (a, mid) if az <= z_limit else (mid, b)
-
-
-def _draw_proxor_lines_with_reveal(
-    unreal_mod: Any,
-    state: Any,
-    color: Any,
-    thickness: float,
-    transform: _Transform,
-) -> None:
-    reveal_z = _download_reveal_z(state)
-    muted = unreal_mod.LinearColor(color.r * 0.35, color.g * 0.35, color.b * 0.35, 0.35)
-    for seg in state.proxor_lines:
-        a_local, b_local = seg[0], seg[1]
-        a = _transform_point(a_local, transform)
-        b = _transform_point(b_local, transform)
-        _draw_line(unreal_mod, a, b, muted, max(thickness * 0.65, _MIN_WORLD_THICKNESS))
-        clipped = _clip_segment_z(a_local, b_local, reveal_z)
-        if clipped is None:
-            continue
-        ca = _transform_point(clipped[0], transform)
-        cb = _transform_point(clipped[1], transform)
-        _draw_line(unreal_mod, ca, cb, color, thickness)
 
 
 def _draw_asset_label(
@@ -874,83 +930,6 @@ def _set_debug_text(unreal_mod: Any, enabled: bool, location: tuple, text: str, 
         )
     except Exception as exc:
         log.debug("draw_debug_string failed: %s", exc)
-
-
-_warned_no_mesh_draw = False
-
-
-def _draw_proxor_mesh(
-    unreal_mod: Any,
-    state: Any,
-    color: Any,
-    fallback_thickness: float,
-    transform: _Transform,
-) -> None:
-    """Draw the proxor hologram fill as an immediate-mode triangle mesh.
-
-    Uses the same green/cyan/red hit-state *color* as the bbox wireframe (a
-    fixed hologram tint made the proxor read as a separate, unrelated
-    overlay). Vertices are already transformed to world space (matching the
-    bbox/line drawing above). Tries, in order: ``UKismetSystemLibrary``'s
-    debug-mesh draw (not exposed to Python on every engine build), then the
-    plugin's own ``BlendkitViewportLibrary.draw_debug_triangle_mesh`` C++
-    helper, then falls back to drawing each triangle's 3 edges as lines so
-    the hologram is at least visible (as a wireframe) before the C++ module
-    is rebuilt.
-    """
-    global _warned_no_mesh_draw
-    world = _editor_world(unreal_mod)
-    if world is None:
-        return
-    mesh = list(state.proxor_mesh)
-    if getattr(state, "downloading", False):
-        reveal_z = _download_reveal_z(state)
-        shown: list = []
-        for i in range(0, len(mesh) - 2, 3):
-            tri = mesh[i : i + 3]
-            if sum(float(p[2]) for p in tri) / 3.0 <= reveal_z:
-                shown.extend(tri)
-        mesh = shown
-    verts = [unreal_mod.Vector(*_transform_point(p, transform)) for p in mesh]
-    n_tris = len(verts) // 3
-    if n_tris <= 0:
-        return
-    verts = verts[: n_tris * 3]
-    hologram_color = unreal_mod.LinearColor(color.r, color.g, color.b, 0.35)
-
-    kismet = unreal_mod.SystemLibrary
-    if hasattr(kismet, "draw_debug_mesh"):
-        try:
-            kismet.draw_debug_mesh(
-                world,
-                verts,
-                list(range(len(verts))),
-                hologram_color,
-                unreal_mod.Vector(0.0, 0.0, 0.0),
-                unreal_mod.Rotator(0.0, 0.0, 0.0),
-                unreal_mod.Vector(1.0, 1.0, 1.0),
-                _draw_duration(),
-            )
-            return
-        except Exception as exc:
-            log.debug("draw_debug_mesh failed: %s", exc)
-
-    lib = getattr(unreal_mod, "BlendkitViewportLibrary", None)
-    if lib is not None and hasattr(lib, "draw_debug_triangle_mesh"):
-        try:
-            lib.draw_debug_triangle_mesh(world, verts, hologram_color, _draw_duration())
-            return
-        except Exception as exc:
-            log.debug("BlendkitViewportLibrary.draw_debug_triangle_mesh failed: %s", exc)
-
-    if not _warned_no_mesh_draw:
-        log.debug("No filled debug-mesh draw available; drawing proxor hologram as wireframe (rebuild the plugin?).")
-        _warned_no_mesh_draw = True
-    for i in range(0, len(verts), 3):
-        a, b, c = verts[i], verts[i + 1], verts[i + 2]
-        _draw_line(unreal_mod, (a.x, a.y, a.z), (b.x, b.y, b.z), color, fallback_thickness)
-        _draw_line(unreal_mod, (b.x, b.y, b.z), (c.x, c.y, c.z), color, fallback_thickness)
-        _draw_line(unreal_mod, (c.x, c.y, c.z), (a.x, a.y, a.z), color, fallback_thickness)
 
 
 def _draw_line(unreal_mod: Any, a: tuple, b: tuple, color: Any, thickness: float) -> None:
